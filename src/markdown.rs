@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -637,6 +637,7 @@ impl ParsedDocument {
         viewport_width: u16,
         search_query: Option<&str>,
         diagnostics: &[LintDiagnostic],
+        code_cache: &mut HashMap<(usize, String), Vec<Line<'static>>>,
     ) -> Vec<VisualRow> {
         let mut rows = Vec::new();
         let mut folded_level: Option<u8> = None;
@@ -644,7 +645,11 @@ impl ParsedDocument {
             .map(str::trim)
             .filter(|q| !q.is_empty())
             .map(str::to_ascii_lowercase);
-        let lint_lines: HashSet<usize> = diagnostics.iter().map(|d| d.line).collect();
+        let mut lint_severity: HashMap<usize, bool> = HashMap::new();
+        for d in diagnostics {
+            let entry = lint_severity.entry(d.line).or_insert(false);
+            *entry = *entry || d.is_error;
+        }
         let max_w = viewport_width.max(20) as usize;
 
         for (block_idx, block) in self.blocks.iter().enumerate() {
@@ -665,7 +670,9 @@ impl ParsedDocument {
             }
 
             let src_line = block.source_line().unwrap_or(1);
-            let has_lint = lint_lines.contains(&src_line);
+            let lint_color = lint_severity
+                .get(&src_line)
+                .map(|&is_err| if is_err { theme.lint_error } else { theme.lint_warn });
 
             match block {
                 DocBlock::Frontmatter { lines, .. } => {
@@ -710,8 +717,8 @@ impl ParsedDocument {
                     let links: Vec<String> = runs.iter().filter_map(|r| r.link.clone()).collect();
 
                     let mut style = Style::default().fg(color).add_modifier(Modifier::BOLD);
-                    if has_lint {
-                        style = style.add_modifier(Modifier::UNDERLINED);
+                    if let Some(lc) = lint_color {
+                        style = style.underline_color(lc).add_modifier(Modifier::UNDERLINED);
                     }
                     let line = highlight_search(
                         Line::from(Span::styled(display.clone(), style)),
@@ -743,7 +750,7 @@ impl ParsedDocument {
                     }
                 }
                 DocBlock::Paragraph { runs, .. } => {
-                    let (line, plain, links) = runs_to_line(runs, theme, has_lint, "");
+                    let (line, plain, links) = runs_to_line(runs, theme, lint_color, "");
                     let line = highlight_search(line, query_lower.as_deref(), theme);
                     rows.push(VisualRow {
                         line,
@@ -773,7 +780,7 @@ impl ParsedDocument {
                     } else {
                         theme.list_marker
                     };
-                    let (mut line, plain, links) = runs_to_line(runs, theme, has_lint, "");
+                    let (mut line, plain, links) = runs_to_line(runs, theme, lint_color, "");
                     line.spans
                         .insert(0, Span::styled(bullet.clone(), Style::default().fg(marker_color)));
                     let line = highlight_search(line, query_lower.as_deref(), theme);
@@ -804,7 +811,11 @@ impl ParsedDocument {
                         plain_text: header_label,
                     });
 
-                    let highlighted = highlight_code(code, lang.as_deref(), theme);
+                    let cache_key = (block_idx, theme.name.to_string());
+                    let highlighted = code_cache
+                        .entry(cache_key)
+                        .or_insert_with(|| highlight_code(code, lang.as_deref(), theme))
+                        .clone();
                     for (offset, code_line) in highlighted.into_iter().enumerate() {
                         let plain = code_line
                             .spans
@@ -852,7 +863,7 @@ impl ParsedDocument {
                         });
                     }
                     for (idx, qruns) in lines.iter().enumerate() {
-                        let (mut line, plain, links) = runs_to_line(qruns, theme, has_lint, "");
+                        let (mut line, plain, links) = runs_to_line(qruns, theme, lint_color, "");
                         line.spans
                             .insert(0, Span::styled("▌ ", Style::default().fg(bar_color)));
                         for sp in line.spans.iter_mut().skip(1) {
@@ -1071,7 +1082,7 @@ impl ParsedDocument {
 fn runs_to_line(
     runs: &[StyledRun],
     theme: &Theme,
-    has_lint: bool,
+    lint_color: Option<Color>,
     prefix: &str,
 ) -> (Line<'static>, String, Vec<String>) {
     let mut spans = Vec::new();
@@ -1102,8 +1113,8 @@ fn runs_to_line(
                 links.push(url.clone());
             }
         }
-        if has_lint {
-            style = style.underline_color(theme.lint_warn).add_modifier(Modifier::UNDERLINED);
+        if let Some(lc) = lint_color {
+            style = style.underline_color(lc).add_modifier(Modifier::UNDERLINED);
         }
         plain.push_str(&run.text);
         spans.push(Span::styled(run.text.clone(), style));
