@@ -224,13 +224,10 @@ pub enum VisualRowKind {
         level: u8,
         text: String,
         scale: HeadingScale,
-        folded: bool,
     },
     HeadingPad,
     ImagePlaceholder {
         path: Option<PathBuf>,
-        alt: String,
-        url: String,
         height_rows: usize,
         /// Row offset inside the image placeholder block (0 = top row).
         row_offset: usize,
@@ -729,7 +726,6 @@ impl ParsedDocument {
                             level: *level,
                             text: display.clone(),
                             scale,
-                            folded: is_folded,
                         },
                         links,
                         plain_text: display,
@@ -874,7 +870,12 @@ impl ParsedDocument {
                         });
                     }
                 }
-                DocBlock::Table { header, rows: trows, .. } => {
+                DocBlock::Table {
+                    alignments,
+                    header,
+                    rows: trows,
+                    ..
+                } => {
                     let cols = header
                         .len()
                         .max(trows.iter().map(Vec::len).max().unwrap_or(0));
@@ -892,8 +893,15 @@ impl ParsedDocument {
                         let mut out = String::from("│");
                         for (i, w) in widths.iter().enumerate() {
                             let val = cells.get(i).map(String::as_str).unwrap_or("");
+                            let align = alignments.get(i).copied().unwrap_or(Alignment::None);
                             out.push(' ');
-                            out.push_str(&format!("{val:<w$}"));
+                            match align {
+                                Alignment::Right => out.push_str(&format!("{val:>w$}")),
+                                Alignment::Center => out.push_str(&format!("{val:^w$}")),
+                                Alignment::Left | Alignment::None => {
+                                    out.push_str(&format!("{val:<w$}"))
+                                }
+                            }
                             out.push_str(" │");
                         }
                         out
@@ -1008,8 +1016,6 @@ impl ParsedDocument {
                                 block_index: block_idx,
                                 kind: VisualRowKind::ImagePlaceholder {
                                     path: local_path.clone(),
-                                    alt: alt.clone(),
-                                    url: url.clone(),
                                     height_rows: h,
                                     row_offset,
                                 },
