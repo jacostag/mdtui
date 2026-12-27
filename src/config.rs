@@ -16,6 +16,14 @@ pub struct Config {
     pub sidebar_open: bool,
     pub sidebar_width: u16,
     pub outline_width: u16,
+    /// Horizontal padding columns inside the Markdown viewer.
+    pub reading_padding: u16,
+    /// Optional maximum reading column width for centering on wide screens (0 disables centering).
+    pub max_reading_width: u16,
+    /// Show muted line numbers inside fenced code blocks.
+    pub show_code_line_numbers: bool,
+    /// Show a live Markdown preview pane inside ff/fg search modals on wide terminals.
+    pub search_preview: bool,
     pub kitty: KittyConfig,
     pub editor: EditorConfig,
     pub harper: HarperConfig,
@@ -37,6 +45,10 @@ impl Default for Config {
             sidebar_open: true,
             sidebar_width: 30,
             outline_width: 28,
+            reading_padding: 2,
+            max_reading_width: 96,
+            show_code_line_numbers: true,
+            search_preview: true,
             kitty: KittyConfig::default(),
             editor: EditorConfig::default(),
             harper: HarperConfig::default(),
