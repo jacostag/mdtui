@@ -1,0 +1,1251 @@
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
+
+use anyhow::Result;
+use arboard::Clipboard;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui_image::picker::Picker;
+use ratatui_image::protocol::StatefulProtocol;
+
+use crate::config::Config;
+use crate::harper::{self, LintDiagnostic, LintResult};
+use crate::kitty::KittyCapabilities;
+use crate::markdown::{DocBlock, ParsedDocument, VisualRow};
+use crate::search::{self, FffSearchEngine, SearchHit, SearchScope};
+use crate::theme::Theme;
+use crate::watcher::{FileWatcher, WatchEvent};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pane {
+    Sidebar,
+    Viewer,
+    Outline,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchMode {
+    Files,
+    Grep,
+    Recent,
+}
+
+impl SearchMode {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Files => "Find Markdown Files (fff)",
+            Self::Grep => "Live Content Search",
+            Self::Recent => "Recent Files (frecency)",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Overlay {
+    None,
+    Search {
+        mode: SearchMode,
+        scope: SearchScope,
+        query: String,
+        hits: Vec<SearchHit>,
+        selected: usize,
+    },
+    InFileSearch {
+        query: String,
+    },
+    ThemePicker {
+        themes: Vec<&'static str>,
+        selected: usize,
+    },
+    Harper {
+        selected: usize,
+    },
+    Help,
+}
+
+#[derive(Debug, Clone)]
+pub struct TreeEntry {
+    pub path: PathBuf,
+    pub name: String,
+    pub is_dir: bool,
+    pub depth: usize,
+}
+
+#[derive(Debug, Clone)]
+struct JumpPoint {
+    path: PathBuf,
+    scroll: usize,
+}
+
+pub enum AppAction {
+    None,
+    Quit,
+    OpenEditor { path: PathBuf, line: usize },
+}
+
+pub struct App {
+    pub config: Config,
+    pub theme: Theme,
+    pub kitty: KittyCapabilities,
+    pub root: PathBuf,
+    pub current_dir: PathBuf,
+    pub active_pane: Pane,
+    pub sidebar_open: bool,
+    pub outline_open: bool,
+    pub overlay: Overlay,
+
+    // File explorer
+    pub tree: Vec<TreeEntry>,
+    pub tree_selected: usize,
+    pub expanded_dirs: HashSet<PathBuf>,
+
+    // Active document & viewing state
+    pub doc: Option<ParsedDocument>,
+    pub visual_rows: Vec<VisualRow>,
+    pub scroll: usize,
+    pub cursor_row: usize,
+    pub viewport_height: usize,
+    pub viewport_width: u16,
+    pub outline_selected: usize,
+
+    // In-memory fold state per file for the current session
+    pub fold_state: HashMap<PathBuf, HashSet<usize>>,
+
+    // In-file search
+    pub in_file_query: Option<String>,
+    pub search_matches: Vec<usize>,
+    pub match_cursor: usize,
+
+    // Jump history (Ctrl+O / Ctrl+I)
+    history_back: Vec<JumpPoint>,
+    history_forward: Vec<JumpPoint>,
+
+    // Search engine (fff-search)
+    pub search_engine: FffSearchEngine,
+
+    // Harper grammar & spelling
+    pub harper_enabled: bool,
+    pub harper_loading: bool,
+    pub diagnostics: Vec<LintDiagnostic>,
+    harper_rx: Option<Receiver<LintResult>>,
+
+    // Image protocol cache (Kitty graphics via ratatui-image)
+    pub image_picker: Option<Picker>,
+    pub image_cache: HashMap<PathBuf, StatefulProtocol>,
+
+    // File watcher
+    watcher: Option<FileWatcher>,
+
+    // Pending multi-key vim prefix (`g`, `f`, `z`, ` `)
+    pub pending_key: Option<char>,
+
+    // Status message
+    pub status_message: String,
+    clipboard: Option<Clipboard>,
+}
+
+impl App {
+    pub fn new(initial_path: PathBuf, config: Config) -> Self {
+        let canonical = fs::canonicalize(&initial_path).unwrap_or(initial_path);
+        let (root, initial_file) = if canonical.is_file() {
+            let parent = canonical
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from("."));
+            (parent, Some(canonical))
+        } else {
+            (canonical, None)
+        };
+
+        let theme = Theme::by_name(&config.theme).with_overrides(&config.theme_overrides);
+        let kitty = KittyCapabilities::detect(config.kitty.text_sizing, config.kitty.images);
+        let image_picker = if kitty.images {
+            Picker::from_query_stdio().ok()
+        } else {
+            None
+        };
+
+        let mut expanded_dirs = HashSet::new();
+        expanded_dirs.insert(root.clone());
+
+        let search_engine = FffSearchEngine::new(root.clone());
+        let watcher = FileWatcher::start(&root);
+        let sidebar_open = config.sidebar_open;
+        let current_dir = root.clone();
+
+        let mut app = Self {
+            config,
+            theme,
+            kitty,
+            root,
+            current_dir,
+            active_pane: if sidebar_open {
+                Pane::Sidebar
+            } else {
+                Pane::Viewer
+            },
+            sidebar_open,
+            outline_open: false,
+            overlay: Overlay::None,
+            tree: Vec::new(),
+            tree_selected: 0,
+            expanded_dirs,
+            doc: None,
+            visual_rows: Vec::new(),
+            scroll: 0,
+            cursor_row: 0,
+            viewport_height: 30,
+            viewport_width: 80,
+            outline_selected: 0,
+            fold_state: HashMap::new(),
+            in_file_query: None,
+            search_matches: Vec::new(),
+            match_cursor: 0,
+            history_back: Vec::new(),
+            history_forward: Vec::new(),
+            search_engine,
+            harper_enabled: false,
+            harper_loading: false,
+            diagnostics: Vec::new(),
+            harper_rx: None,
+            image_picker,
+            image_cache: HashMap::new(),
+            watcher,
+            pending_key: None,
+            status_message: "Press ? for shortcuts".to_string(),
+            clipboard: Clipboard::new().ok(),
+        };
+
+        app.rebuild_tree();
+
+        // Open explicit file, or auto-select README.md, or first Markdown file.
+        let target = initial_file
+            .or_else(|| app.find_default_readme())
+            .or_else(|| {
+                app.tree
+                    .iter()
+                    .find(|e| !e.is_dir)
+                    .map(|e| e.path.clone())
+            });
+        if let Some(path) = target {
+            app.open_file(&path, None, false);
+            app.active_pane = Pane::Viewer;
+        }
+
+        app
+    }
+
+    /// Periodic poll for async Harper results and live file watcher events.
+    pub fn tick(&mut self) {
+        if let Some(rx) = &self.harper_rx {
+            if let Ok(result) = rx.try_recv() {
+                self.harper_loading = false;
+                let matches_active = self
+                    .doc
+                    .as_ref()
+                    .is_some_and(|d| d.path == result.file);
+                if matches_active {
+                    let count = result.diagnostics.len();
+                    self.diagnostics = result.diagnostics;
+                    self.status_message = if count == 0 {
+                        "Harper: no issues found".to_string()
+                    } else {
+                        format!("Harper: {count} issue(s) — press Enter to fix, a to ignore word")
+                    };
+                    self.rebuild_visual_rows();
+                }
+                self.harper_rx = None;
+            }
+        }
+
+        let mut reload_active = false;
+        let mut rebuild_tree = false;
+        if let Some(watcher) = &self.watcher {
+            while let Some(ev) = watcher.try_recv() {
+                match ev {
+                    WatchEvent::FileModified(path) => {
+                        if self.doc.as_ref().is_some_and(|d| d.path == path) {
+                            reload_active = true;
+                        } else if self.config.is_markdown_path(&path) {
+                            rebuild_tree = true;
+                        }
+                    }
+                    WatchEvent::TreeChanged => {
+                        rebuild_tree = true;
+                    }
+                }
+            }
+        }
+
+        if rebuild_tree {
+            self.rebuild_tree();
+            self.search_engine.rescan();
+        }
+        if reload_active {
+            self.reload_active_file();
+        }
+    }
+
+    pub fn update_viewport(&mut self, width: u16, height: u16) {
+        let new_w = width.max(20);
+        let new_h = height.max(5) as usize;
+        if self.viewport_width != new_w || self.viewport_height != new_h {
+            self.viewport_width = new_w;
+            self.viewport_height = new_h;
+            self.rebuild_visual_rows();
+        }
+    }
+
+    pub fn handle_key(&mut self, key: KeyEvent) -> AppAction {
+        // Clear pending multi-key prefix on Escape
+        if key.code == KeyCode::Esc {
+            self.pending_key = None;
+            if !matches!(self.overlay, Overlay::None) {
+                self.overlay = Overlay::None;
+                return AppAction::None;
+            }
+            if self.in_file_query.is_some() {
+                self.in_file_query = None;
+                self.search_matches.clear();
+                self.rebuild_visual_rows();
+                return AppAction::None;
+            }
+        }
+
+        // Route keys to active modal overlay first
+        if !matches!(self.overlay, Overlay::None) {
+            return self.handle_overlay_key(key);
+        }
+
+        // Global Ctrl shortcuts
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            match key.code {
+                KeyCode::Char('c') => return AppAction::Quit,
+                KeyCode::Char('b') => {
+                    self.toggle_sidebar();
+                    return AppAction::None;
+                }
+                KeyCode::Char('o') => {
+                    self.jump_back();
+                    return AppAction::None;
+                }
+                KeyCode::Char('i') => {
+                    self.jump_forward();
+                    return AppAction::None;
+                }
+                KeyCode::Char('d') => {
+                    self.scroll_by((self.viewport_height / 2).max(1) as isize);
+                    return AppAction::None;
+                }
+                KeyCode::Char('u') => {
+                    self.scroll_by(-((self.viewport_height / 2).max(1) as isize));
+                    return AppAction::None;
+                }
+                _ => {}
+            }
+        }
+
+        // Handle pending multi-key sequences (`g`, `f`, `z`, ` `)
+        if let Some(prefix) = self.pending_key.take() {
+            match (prefix, key.code) {
+                ('g', KeyCode::Char('g')) => {
+                    self.scroll = 0;
+                    self.cursor_row = 0;
+                    return AppAction::None;
+                }
+                ('g', KeyCode::Char('o')) => {
+                    self.toggle_outline();
+                    return AppAction::None;
+                }
+                ('f', KeyCode::Char('f')) => {
+                    self.open_search(SearchMode::Files);
+                    return AppAction::None;
+                }
+                ('f', KeyCode::Char('g')) => {
+                    self.open_search(SearchMode::Grep);
+                    return AppAction::None;
+                }
+                ('f', KeyCode::Char('r')) => {
+                    self.open_search(SearchMode::Recent);
+                    return AppAction::None;
+                }
+                ('z', KeyCode::Char('a')) => {
+                    self.toggle_fold_current();
+                    return AppAction::None;
+                }
+                ('z', KeyCode::Char('M')) => {
+                    self.fold_all();
+                    return AppAction::None;
+                }
+                ('z', KeyCode::Char('R')) => {
+                    self.unfold_all();
+                    return AppAction::None;
+                }
+                ('z', KeyCode::Char(c @ '1'..='4')) => {
+                    let level = c.to_digit(10).unwrap_or(1) as u8;
+                    self.fold_to_level(level);
+                    return AppAction::None;
+                }
+                (' ', KeyCode::Char('e')) => {
+                    self.toggle_sidebar();
+                    return AppAction::None;
+                }
+                (' ', KeyCode::Char('g')) => {
+                    self.toggle_harper();
+                    return AppAction::None;
+                }
+                (' ', KeyCode::Char('t')) => {
+                    self.open_theme_picker();
+                    return AppAction::None;
+                }
+                _ => {}
+            }
+            return AppAction::None;
+        }
+
+        // Single-key global actions
+        match key.code {
+            KeyCode::Char('q') => return AppAction::Quit,
+            KeyCode::Char('?') => {
+                self.overlay = Overlay::Help;
+                return AppAction::None;
+            }
+            KeyCode::Char('g') => {
+                self.pending_key = Some('g');
+                return AppAction::None;
+            }
+            KeyCode::Char('f') => {
+                self.pending_key = Some('f');
+                return AppAction::None;
+            }
+            KeyCode::Char('z') => {
+                self.pending_key = Some('z');
+                return AppAction::None;
+            }
+            KeyCode::Char(' ') => {
+                self.pending_key = Some(' ');
+                return AppAction::None;
+            }
+            KeyCode::Char('t') => {
+                self.toggle_outline();
+                return AppAction::None;
+            }
+            KeyCode::Char('.') => {
+                self.config.show_dotfiles = !self.config.show_dotfiles;
+                self.rebuild_tree();
+                self.status_message = if self.config.show_dotfiles {
+                    "Showing dotfiles".to_string()
+                } else {
+                    "Hiding dotfiles".to_string()
+                };
+                return AppAction::None;
+            }
+            KeyCode::Char('/') => {
+                self.overlay = Overlay::InFileSearch {
+                    query: self.in_file_query.clone().unwrap_or_default(),
+                };
+                return AppAction::None;
+            }
+            KeyCode::Char('n') => {
+                self.jump_search_match(true);
+                return AppAction::None;
+            }
+            KeyCode::Char('N') => {
+                self.jump_search_match(false);
+                return AppAction::None;
+            }
+            KeyCode::Char('e') => {
+                if let Some(doc) = &self.doc {
+                    let line = self.current_source_line();
+                    return AppAction::OpenEditor {
+                        path: doc.path.clone(),
+                        line,
+                    };
+                }
+                return AppAction::None;
+            }
+            KeyCode::Char('y') => {
+                self.yank_current_code_block();
+                return AppAction::None;
+            }
+            KeyCode::Char('Y') => {
+                self.yank_current_section();
+                return AppAction::None;
+            }
+            KeyCode::Char('G') => {
+                self.scroll_to_bottom();
+                return AppAction::None;
+            }
+            _ => {}
+        }
+
+        // Pane-specific navigation
+        match self.active_pane {
+            Pane::Sidebar => self.handle_sidebar_key(key),
+            Pane::Outline => self.handle_outline_key(key),
+            Pane::Viewer => self.handle_viewer_key(key),
+        }
+
+        AppAction::None
+    }
+
+    fn handle_sidebar_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Char('j') | KeyCode::Down => {
+                if !self.tree.is_empty() {
+                    self.tree_selected = (self.tree_selected + 1).min(self.tree.len() - 1);
+                }
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                self.tree_selected = self.tree_selected.saturating_sub(1);
+            }
+            KeyCode::Char('l') | KeyCode::Right | KeyCode::Enter => {
+                if let Some(entry) = self.tree.get(self.tree_selected).cloned() {
+                    if entry.is_dir {
+                        if !self.expanded_dirs.insert(entry.path.clone()) {
+                            self.expanded_dirs.remove(&entry.path);
+                        }
+                        self.current_dir = entry.path;
+                        self.rebuild_tree();
+                    } else {
+                        self.open_file(&entry.path, None, true);
+                        self.active_pane = Pane::Viewer;
+                    }
+                }
+            }
+            KeyCode::Char('h') | KeyCode::Left => {
+                if let Some(entry) = self.tree.get(self.tree_selected).cloned() {
+                    if entry.is_dir && self.expanded_dirs.contains(&entry.path) {
+                        self.expanded_dirs.remove(&entry.path);
+                        self.rebuild_tree();
+                    }
+                }
+            }
+            KeyCode::Tab => {
+                self.active_pane = Pane::Viewer;
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_outline_key(&mut self, key: KeyEvent) {
+        let count = self.doc.as_ref().map(|d| d.headings.len()).unwrap_or(0);
+        match key.code {
+            KeyCode::Char('j') | KeyCode::Down => {
+                if count > 0 {
+                    self.outline_selected = (self.outline_selected + 1).min(count - 1);
+                }
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                self.outline_selected = self.outline_selected.saturating_sub(1);
+            }
+            KeyCode::Enter => {
+                if let Some(doc) = &self.doc {
+                    if let Some(h) = doc.headings.get(self.outline_selected) {
+                        let target_line = h.source_line;
+                        self.scroll_to_source_line(target_line);
+                        self.active_pane = Pane::Viewer;
+                    }
+                }
+            }
+            KeyCode::Char('h') | KeyCode::Left | KeyCode::Tab => {
+                self.active_pane = Pane::Viewer;
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_viewer_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Char('j') | KeyCode::Down => self.scroll_by(1),
+            KeyCode::Char('k') | KeyCode::Up => self.scroll_by(-1),
+            KeyCode::PageDown => self.scroll_by(self.viewport_height.max(1) as isize),
+            KeyCode::PageUp => self.scroll_by(-(self.viewport_height.max(1) as isize)),
+            KeyCode::Char('h') | KeyCode::Left => {
+                if self.sidebar_open {
+                    self.active_pane = Pane::Sidebar;
+                }
+            }
+            KeyCode::Char('l') | KeyCode::Right => {
+                if self.outline_open {
+                    self.active_pane = Pane::Outline;
+                }
+            }
+            KeyCode::Tab => {
+                if self.outline_open {
+                    self.active_pane = Pane::Outline;
+                } else if self.sidebar_open {
+                    self.active_pane = Pane::Sidebar;
+                }
+            }
+            KeyCode::Enter => self.activate_link_at_cursor(),
+            _ => {}
+        }
+    }
+
+    fn handle_overlay_key(&mut self, key: KeyEvent) -> AppAction {
+        match &mut self.overlay {
+            Overlay::Help => {
+                if matches!(
+                    key.code,
+                    KeyCode::Char('?') | KeyCode::Char('q') | KeyCode::Enter | KeyCode::Esc
+                ) {
+                    self.overlay = Overlay::None;
+                }
+            }
+            Overlay::InFileSearch { query } => match key.code {
+                KeyCode::Enter => {
+                    let q = query.trim().to_string();
+                    self.in_file_query = if q.is_empty() { None } else { Some(q) };
+                    self.overlay = Overlay::None;
+                    self.rebuild_visual_rows();
+                    self.recompute_in_file_matches();
+                    self.jump_search_match(true);
+                }
+                KeyCode::Backspace => {
+                    query.pop();
+                }
+                KeyCode::Char(c) => {
+                    query.push(c);
+                }
+                _ => {}
+            },
+            Overlay::ThemePicker { themes, selected } => match key.code {
+                KeyCode::Char('j') | KeyCode::Down => {
+                    if !themes.is_empty() {
+                        *selected = (*selected + 1) % themes.len();
+                        let name = themes[*selected];
+                        self.theme =
+                            Theme::by_name(name).with_overrides(&self.config.theme_overrides);
+                        self.rebuild_visual_rows();
+                    }
+                }
+                KeyCode::Char('k') | KeyCode::Up => {
+                    if !themes.is_empty() {
+                        *selected = if *selected == 0 {
+                            themes.len() - 1
+                        } else {
+                            *selected - 1
+                        };
+                        let name = themes[*selected];
+                        self.theme =
+                            Theme::by_name(name).with_overrides(&self.config.theme_overrides);
+                        self.rebuild_visual_rows();
+                    }
+                }
+                KeyCode::Enter => {
+                    let name = themes[*selected].to_string();
+                    self.config.theme = name.clone();
+                    let _ = self.config.save();
+                    self.status_message = format!("Theme set to {}", self.theme.display_name);
+                    self.overlay = Overlay::None;
+                }
+                _ => {}
+            },
+            Overlay::Harper { selected } => match key.code {
+                KeyCode::Char('j') | KeyCode::Down => {
+                    if !self.diagnostics.is_empty() {
+                        *selected = (*selected + 1).min(self.diagnostics.len() - 1);
+                        let line = self.diagnostics[*selected].line;
+                        self.scroll_to_source_line(line);
+                    }
+                }
+                KeyCode::Char('k') | KeyCode::Up => {
+                    if !self.diagnostics.is_empty() {
+                        *selected = selected.saturating_sub(1);
+                        let line = self.diagnostics[*selected].line;
+                        self.scroll_to_source_line(line);
+                    }
+                }
+                KeyCode::Enter => {
+                    let idx = *selected;
+                    if let (Some(doc), Some(diag)) = (
+                        self.doc.as_ref().map(|d| d.path.clone()),
+                        self.diagnostics.get(idx).cloned(),
+                    ) {
+                        if let Some(fix) = diag.suggestions.first() {
+                            match harper::apply_quick_fix(&doc, &diag, fix) {
+                                Ok(_) => {
+                                    self.status_message = format!(
+                                        "Applied Harper fix: \"{}\" → \"{fix}\"",
+                                        diag.original_text
+                                    );
+                                    self.reload_active_file();
+                                    self.run_harper_async();
+                                }
+                                Err(e) => {
+                                    self.status_message = format!("Harper fix failed: {e}");
+                                }
+                            }
+                        } else {
+                            self.scroll_to_source_line(diag.line);
+                            self.overlay = Overlay::None;
+                        }
+                    }
+                }
+                KeyCode::Char('a') => {
+                    if let Some(diag) = self.diagnostics.get(*selected).cloned() {
+                        let dict_path = self
+                            .config
+                            .harper
+                            .user_dictionary
+                            .clone()
+                            .unwrap_or_else(Config::default_dictionary_path);
+                        let _ = harper::add_to_user_dictionary(&dict_path, &diag.original_text);
+                        self.status_message =
+                            format!("Added \"{}\" to user dictionary", diag.original_text);
+                        self.run_harper_async();
+                    }
+                }
+                KeyCode::Char('q') => {
+                    self.overlay = Overlay::None;
+                }
+                _ => {}
+            },
+            Overlay::Search {
+                mode,
+                scope,
+                query,
+                hits,
+                selected,
+            } => {
+                let mut refresh = false;
+                if key.code == KeyCode::Tab
+                    || (key.modifiers.contains(KeyModifiers::CONTROL)
+                        && key.code == KeyCode::Char('s'))
+                {
+                    *scope = scope.toggle();
+                    refresh = true;
+                } else {
+                    match key.code {
+                        KeyCode::Down => {
+                            if !hits.is_empty() {
+                                *selected = (*selected + 1).min(hits.len() - 1);
+                            }
+                        }
+                        KeyCode::Up => {
+                            *selected = selected.saturating_sub(1);
+                        }
+                        KeyCode::Enter => {
+                            if let Some(hit) = hits.get(*selected).cloned() {
+                                self.overlay = Overlay::None;
+                                self.open_file(&hit.path, hit.line, true);
+                                self.active_pane = Pane::Viewer;
+                                return AppAction::None;
+                            }
+                        }
+                        KeyCode::Backspace => {
+                            query.pop();
+                            refresh = true;
+                        }
+                        KeyCode::Char(c) => {
+                            query.push(c);
+                            refresh = true;
+                        }
+                        _ => {}
+                    }
+                }
+
+                if refresh {
+                    let scope_dir = match *scope {
+                        SearchScope::RootFolder => None,
+                        SearchScope::CurrentFolder => Some(self.current_dir.as_path()),
+                    };
+                    let new_hits = match *mode {
+                        SearchMode::Files => {
+                            self.search_engine.find_files(query, &self.config, scope_dir)
+                        }
+                        SearchMode::Grep => {
+                            self.search_engine.live_grep(query, &self.config, scope_dir)
+                        }
+                        SearchMode::Recent => {
+                            self.search_engine.recent_files(&self.config, scope_dir)
+                        }
+                    };
+                    *hits = new_hits;
+                    *selected = 0;
+                }
+            }
+            Overlay::None => {}
+        }
+        AppAction::None
+    }
+
+    pub fn open_file(&mut self, path: &Path, target_line: Option<usize>, push_history: bool) {
+        if push_history {
+            if let Some(doc) = &self.doc {
+                self.history_back.push(JumpPoint {
+                    path: doc.path.clone(),
+                    scroll: self.scroll,
+                });
+                self.history_forward.clear();
+            }
+        }
+
+        let Ok(raw) = fs::read_to_string(path) else {
+            self.status_message = format!("Failed to read {}", path.display());
+            return;
+        };
+
+        if let Some(parent) = path.parent() {
+            self.current_dir = parent.to_path_buf();
+        }
+        let parsed = ParsedDocument::parse(path.to_path_buf(), raw);
+        self.search_engine.record_access(path);
+        self.doc = Some(parsed);
+        self.scroll = 0;
+        self.cursor_row = 0;
+        self.outline_selected = 0;
+        self.diagnostics.clear();
+        self.rebuild_visual_rows();
+
+        if let Some(line) = target_line {
+            self.scroll_to_source_line(line);
+        }
+        if self.harper_enabled {
+            self.run_harper_async();
+        }
+        self.status_message = format!("Opened {}", search::relative_display(&self.root, path));
+    }
+
+    pub fn reload_active_file(&mut self) {
+        let Some(path) = self.doc.as_ref().map(|d| d.path.clone()) else {
+            return;
+        };
+        let prev_scroll = self.scroll;
+        if let Ok(raw) = fs::read_to_string(&path) {
+            self.doc = Some(ParsedDocument::parse(path, raw));
+            self.rebuild_visual_rows();
+            self.scroll = prev_scroll.min(self.visual_rows.len().saturating_sub(1));
+            if self.harper_enabled {
+                self.run_harper_async();
+            }
+            self.status_message = "Reloaded file".to_string();
+        }
+    }
+
+    pub fn rebuild_visual_rows(&mut self) {
+        let Some(doc) = &self.doc else {
+            self.visual_rows.clear();
+            return;
+        };
+        let folded = self
+            .fold_state
+            .get(&doc.path)
+            .cloned()
+            .unwrap_or_default();
+        let max_img_rows = ((self.viewport_height as u32
+            * self.config.kitty.max_image_height_percent as u32)
+            / 100)
+            .max(6) as usize;
+        self.visual_rows = doc.render_visual_rows(
+            &self.theme,
+            &folded,
+            &self.config.kitty.heading_scales,
+            self.kitty.text_sizing,
+            self.kitty.images,
+            max_img_rows,
+            self.viewport_width,
+            self.in_file_query.as_deref(),
+            &self.diagnostics,
+        );
+        self.recompute_in_file_matches();
+        self.scroll = self.scroll.min(self.visual_rows.len().saturating_sub(1));
+    }
+
+    pub fn rebuild_tree(&mut self) {
+        let mut out = Vec::new();
+        self.collect_tree_dir(&self.root.clone(), 0, &mut out);
+        self.tree = out;
+        if self.tree_selected >= self.tree.len() {
+            self.tree_selected = self.tree.len().saturating_sub(1);
+        }
+    }
+
+    fn collect_tree_dir(&self, dir: &Path, depth: usize, out: &mut Vec<TreeEntry>) {
+        let Ok(rd) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| {
+            let is_file = e.file_type().map(|t| t.is_file()).unwrap_or(true);
+            (is_file, e.file_name().to_string_lossy().to_ascii_lowercase())
+        });
+
+        for entry in entries {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !self.config.show_dotfiles && name.starts_with('.') {
+                continue;
+            }
+            if name == "target" || name == "node_modules" || name == ".git" {
+                continue;
+            }
+            let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            if is_dir {
+                // Only include directories that contain at least one markdown file somewhere inside.
+                if search::walk_markdown_files(&path, &self.root, &self.config).is_empty() {
+                    continue;
+                }
+                out.push(TreeEntry {
+                    path: path.clone(),
+                    name,
+                    is_dir: true,
+                    depth,
+                });
+                if self.expanded_dirs.contains(&path) {
+                    self.collect_tree_dir(&path, depth + 1, out);
+                }
+            } else if self.config.is_markdown_path(&path) {
+                out.push(TreeEntry {
+                    path,
+                    name,
+                    is_dir: false,
+                    depth,
+                });
+            }
+        }
+    }
+
+    fn find_default_readme(&self) -> Option<PathBuf> {
+        for name in ["README.md", "readme.md", "README.markdown"] {
+            let candidate = self.root.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+
+    fn toggle_sidebar(&mut self) {
+        self.sidebar_open = !self.sidebar_open;
+        if !self.sidebar_open && self.active_pane == Pane::Sidebar {
+            self.active_pane = Pane::Viewer;
+        }
+    }
+
+    fn toggle_outline(&mut self) {
+        self.outline_open = !self.outline_open;
+        if !self.outline_open && self.active_pane == Pane::Outline {
+            self.active_pane = Pane::Viewer;
+        }
+    }
+
+    fn toggle_fold_current(&mut self) {
+        let Some(doc) = &self.doc else {
+            return;
+        };
+        let path = doc.path.clone();
+        let cur_idx = self
+            .visual_rows
+            .get(self.scroll)
+            .map(|r| r.block_index)
+            .unwrap_or(0);
+        // Find the nearest heading at or above the current block.
+        let heading_idx = doc
+            .headings
+            .iter()
+            .rev()
+            .find(|h| h.block_index <= cur_idx)
+            .map(|h| h.block_index);
+        if let Some(hidx) = heading_idx {
+            let set = self.fold_state.entry(path).or_default();
+            if !set.insert(hidx) {
+                set.remove(&hidx);
+            }
+            self.rebuild_visual_rows();
+        }
+    }
+
+    fn fold_all(&mut self) {
+        let Some(doc) = &self.doc else {
+            return;
+        };
+        let set: HashSet<usize> = doc.headings.iter().map(|h| h.block_index).collect();
+        self.fold_state.insert(doc.path.clone(), set);
+        self.rebuild_visual_rows();
+        self.status_message = "Folded all sections".to_string();
+    }
+
+    fn unfold_all(&mut self) {
+        if let Some(doc) = &self.doc {
+            self.fold_state.remove(&doc.path);
+            self.rebuild_visual_rows();
+            self.status_message = "Unfolded all sections".to_string();
+        }
+    }
+
+    fn fold_to_level(&mut self, level: u8) {
+        let Some(doc) = &self.doc else {
+            return;
+        };
+        let set: HashSet<usize> = doc
+            .headings
+            .iter()
+            .filter(|h| h.level >= level)
+            .map(|h| h.block_index)
+            .collect();
+        self.fold_state.insert(doc.path.clone(), set);
+        self.rebuild_visual_rows();
+        self.status_message = format!("Folded headings level >= H{level}");
+    }
+
+    fn open_search(&mut self, mode: SearchMode) {
+        let scope = SearchScope::RootFolder;
+        let hits = match mode {
+            SearchMode::Files => self.search_engine.find_files("", &self.config, None),
+            SearchMode::Recent => self.search_engine.recent_files(&self.config, None),
+            SearchMode::Grep => Vec::new(),
+        };
+        self.overlay = Overlay::Search {
+            mode,
+            scope,
+            query: String::new(),
+            hits,
+            selected: 0,
+        };
+    }
+
+    fn open_theme_picker(&mut self) {
+        let themes: Vec<&'static str> = Theme::all_names().to_vec();
+        let selected = themes
+            .iter()
+            .position(|&t| t == self.theme.name)
+            .unwrap_or(0);
+        self.overlay = Overlay::ThemePicker { themes, selected };
+    }
+
+    fn toggle_harper(&mut self) {
+        if !harper::is_available() {
+            self.status_message = "Harper feature is disabled in this build".to_string();
+            return;
+        }
+        self.harper_enabled = true;
+        self.run_harper_async();
+        self.overlay = Overlay::Harper { selected: 0 };
+    }
+
+    fn run_harper_async(&mut self) {
+        let Some(doc) = &self.doc else {
+            return;
+        };
+        let dict_path = self
+            .config
+            .harper
+            .user_dictionary
+            .clone()
+            .unwrap_or_else(Config::default_dictionary_path);
+        self.harper_loading = true;
+        self.harper_rx = Some(harper::lint_async(
+            doc.path.clone(),
+            doc.raw_text.clone(),
+            self.config.harper.dialect.clone(),
+            dict_path,
+        ));
+    }
+
+    fn scroll_by(&mut self, delta: isize) {
+        let max_scroll = self.visual_rows.len().saturating_sub(1) as isize;
+        let next = (self.scroll as isize + delta).clamp(0, max_scroll) as usize;
+        self.scroll = next;
+        self.cursor_row = next;
+    }
+
+    fn scroll_to_bottom(&mut self) {
+        let end = self.visual_rows.len().saturating_sub(self.viewport_height.max(1));
+        self.scroll = end;
+        self.cursor_row = self.visual_rows.len().saturating_sub(1);
+    }
+
+    fn scroll_to_source_line(&mut self, line: usize) {
+        if let Some(pos) = self
+            .visual_rows
+            .iter()
+            .position(|r| r.source_line >= line)
+        {
+            self.scroll = pos;
+            self.cursor_row = pos;
+        }
+    }
+
+    pub fn current_source_line(&self) -> usize {
+        self.visual_rows
+            .get(self.scroll)
+            .map(|r| r.source_line)
+            .unwrap_or(1)
+    }
+
+    fn recompute_in_file_matches(&mut self) {
+        self.search_matches.clear();
+        let Some(q) = self.in_file_query.as_deref() else {
+            return;
+        };
+        let q_low = q.to_ascii_lowercase();
+        if q_low.is_empty() {
+            return;
+        }
+        for (idx, row) in self.visual_rows.iter().enumerate() {
+            if row.plain_text.to_ascii_lowercase().contains(&q_low) {
+                self.search_matches.push(idx);
+            }
+        }
+        self.match_cursor = 0;
+    }
+
+    fn jump_search_match(&mut self, forward: bool) {
+        if self.search_matches.is_empty() {
+            return;
+        }
+        if forward {
+            self.match_cursor = (self.match_cursor + 1) % self.search_matches.len();
+        } else {
+            self.match_cursor = if self.match_cursor == 0 {
+                self.search_matches.len() - 1
+            } else {
+                self.match_cursor - 1
+            };
+        }
+        let target = self.search_matches[self.match_cursor];
+        self.scroll = target;
+        self.cursor_row = target;
+        self.status_message = format!(
+            "Match {}/{}",
+            self.match_cursor + 1,
+            self.search_matches.len()
+        );
+    }
+
+    fn jump_back(&mut self) {
+        if let Some(prev) = self.history_back.pop() {
+            if let Some(doc) = &self.doc {
+                self.history_forward.push(JumpPoint {
+                    path: doc.path.clone(),
+                    scroll: self.scroll,
+                });
+            }
+            self.open_file(&prev.path, None, false);
+            self.scroll = prev.scroll.min(self.visual_rows.len().saturating_sub(1));
+        }
+    }
+
+    fn jump_forward(&mut self) {
+        if let Some(next) = self.history_forward.pop() {
+            if let Some(doc) = &self.doc {
+                self.history_back.push(JumpPoint {
+                    path: doc.path.clone(),
+                    scroll: self.scroll,
+                });
+            }
+            self.open_file(&next.path, None, false);
+            self.scroll = next.scroll.min(self.visual_rows.len().saturating_sub(1));
+        }
+    }
+
+    fn activate_link_at_cursor(&mut self) {
+        let Some(row) = self.visual_rows.get(self.scroll) else {
+            return;
+        };
+        let Some(link) = row.links.first().cloned() else {
+            return;
+        };
+        if link.starts_with("http://") || link.starts_with("https://") {
+            self.status_message = format!("External link: {link}");
+            return;
+        }
+        let clean = link.split('#').next().unwrap_or(&link);
+        if let Some(doc) = &self.doc {
+            if let Some(parent) = doc.path.parent() {
+                let candidate = parent.join(clean);
+                if candidate.is_file() && self.config.is_markdown_path(&candidate) {
+                    self.open_file(&candidate, None, true);
+                    return;
+                }
+            }
+        }
+        self.status_message = format!("Link target not found: {link}");
+    }
+
+    fn yank_current_code_block(&mut self) {
+        let Some(doc) = &self.doc else {
+            return;
+        };
+        let cur_idx = self
+            .visual_rows
+            .get(self.scroll)
+            .map(|r| r.block_index)
+            .unwrap_or(0);
+        let code = doc
+            .blocks
+            .iter()
+            .skip(cur_idx)
+            .find_map(|b| match b {
+                DocBlock::CodeBlock { code, .. } => Some(code.clone()),
+                _ => None,
+            })
+            .or_else(|| {
+                doc.blocks.iter().take(cur_idx + 1).rev().find_map(|b| match b {
+                    DocBlock::CodeBlock { code, .. } => Some(code.clone()),
+                    _ => None,
+                })
+            });
+        if let Some(text) = code {
+            self.copy_to_clipboard(&text, "Copied code block to clipboard");
+        } else {
+            self.status_message = "No code block found near cursor".to_string();
+        }
+    }
+
+    fn yank_current_section(&mut self) {
+        let Some(doc) = &self.doc else {
+            return;
+        };
+        let cur_idx = self
+            .visual_rows
+            .get(self.scroll)
+            .map(|r| r.block_index)
+            .unwrap_or(0);
+        let start = doc
+            .headings
+            .iter()
+            .rev()
+            .find(|h| h.block_index <= cur_idx);
+        let (start_idx, level) = match start {
+            Some(h) => (h.block_index, h.level),
+            None => (0, 0),
+        };
+        let end_idx = doc
+            .headings
+            .iter()
+            .find(|h| h.block_index > start_idx && (level == 0 || h.level <= level))
+            .map(|h| h.block_index)
+            .unwrap_or(doc.blocks.len());
+        let text = doc.blocks[start_idx..end_idx]
+            .iter()
+            .map(DocBlock::plain_text)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        self.copy_to_clipboard(&text, "Copied section to clipboard");
+    }
+
+    fn copy_to_clipboard(&mut self, text: &str, ok_msg: &str) {
+        if let Some(cb) = &mut self.clipboard {
+            if cb.set_text(text.to_string()).is_ok() {
+                self.status_message = ok_msg.to_string();
+                return;
+            }
+        }
+        self.status_message = "Clipboard unavailable in this environment".to_string();
+    }
+
+    pub fn ensure_image_protocol(&mut self, path: &Path) -> Option<&mut StatefulProtocol> {
+        let picker = self.image_picker.as_mut()?;
+        if !self.image_cache.contains_key(path) {
+            let dyn_img = image::ImageReader::open(path).ok()?.decode().ok()?;
+            let protocol = picker.new_resize_protocol(dyn_img);
+            self.image_cache.insert(path.to_path_buf(), protocol);
+        }
+        self.image_cache.get_mut(path)
+    }
+}
