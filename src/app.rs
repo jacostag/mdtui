@@ -2,9 +2,11 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
 
 use arboard::Clipboard;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::text::Line;
 use ratatui_image::picker::Picker;
 use ratatui_image::protocol::StatefulProtocol;
 
@@ -119,8 +121,12 @@ pub struct App {
     history_back: Vec<JumpPoint>,
     history_forward: Vec<JumpPoint>,
 
-    // Search engine (fff-search)
-    pub search_engine: FffSearchEngine,
+    // Search engine (fff-search, lazy-initialized in stdin/pager mode)
+    pub search_engine: Option<FffSearchEngine>,
+    pending_grep: Option<(String, SearchScope, Instant)>,
+
+    // Cached syntect-highlighted code blocks per (block_index, theme_name)
+    code_cache: HashMap<(usize, String), Vec<Line<'static>>>,
 
     // Harper grammar & spelling
     pub harper_enabled: bool,
@@ -167,7 +173,7 @@ impl App {
         let mut expanded_dirs = HashSet::new();
         expanded_dirs.insert(root.clone());
 
-        let search_engine = FffSearchEngine::new(root.clone());
+        let search_engine = Some(FffSearchEngine::new(root.clone()));
         let watcher = FileWatcher::start(&root);
         let sidebar_open = config.sidebar_open;
         let current_dir = root.clone();
@@ -202,6 +208,8 @@ impl App {
             history_back: Vec::new(),
             history_forward: Vec::new(),
             search_engine,
+            pending_grep: None,
+            code_cache: HashMap::new(),
             harper_enabled: false,
             harper_loading: false,
             diagnostics: Vec::new(),
@@ -243,7 +251,6 @@ impl App {
         } else {
             None
         };
-        let search_engine = FffSearchEngine::new(root.clone());
         let doc = ParsedDocument::parse(PathBuf::from(label), raw_text);
 
         let mut app = Self {
@@ -271,7 +278,9 @@ impl App {
             match_cursor: 0,
             history_back: Vec::new(),
             history_forward: Vec::new(),
-            search_engine,
+            search_engine: None,
+            pending_grep: None,
+            code_cache: HashMap::new(),
             harper_enabled: false,
             harper_loading: false,
             diagnostics: Vec::new(),
@@ -287,8 +296,17 @@ impl App {
         app
     }
 
-    /// Periodic poll for async Harper results and live file watcher events.
-    pub fn tick(&mut self) {
+    fn ensure_search_engine(&mut self) -> &mut FffSearchEngine {
+        let root = self.root.clone();
+        self.search_engine
+            .get_or_insert_with(|| FffSearchEngine::new(root))
+    }
+
+    /// Periodic poll for async Harper results, debounced live grep, and live file watcher events.
+    /// Returns `true` when UI state changed and a redraw is needed.
+    pub fn tick(&mut self) -> bool {
+        let mut dirty = false;
+
         if let Some(rx) = &self.harper_rx {
             if let Ok(result) = rx.try_recv() {
                 self.harper_loading = false;
@@ -307,15 +325,39 @@ impl App {
                     self.rebuild_visual_rows();
                 }
                 self.harper_rx = None;
+                dirty = true;
+            }
+        }
+
+        // Fire debounced live_grep (~70ms after last keystroke)
+        if let Some((_, _, scheduled)) = &self.pending_grep {
+            if scheduled.elapsed() >= Duration::from_millis(70) {
+                if let Some((query, scope, _)) = self.pending_grep.take() {
+                    let scope_dir = match scope {
+                        SearchScope::RootFolder => None,
+                        SearchScope::CurrentFolder => Some(self.current_dir.clone()),
+                    };
+                    let config = self.config.clone();
+                    let new_hits = self
+                        .ensure_search_engine()
+                        .live_grep(&query, &config, scope_dir.as_deref());
+                    if let Overlay::Search { hits, selected, .. } = &mut self.overlay {
+                        *hits = new_hits;
+                        *selected = 0;
+                    }
+                    dirty = true;
+                }
             }
         }
 
         let mut reload_active = false;
         let mut rebuild_tree = false;
+        let mut modified_paths = Vec::new();
         if let Some(watcher) = &self.watcher {
             while let Some(ev) = watcher.try_recv() {
                 match ev {
                     WatchEvent::FileModified(path) => {
+                        modified_paths.push(path.clone());
                         if self.doc.as_ref().is_some_and(|d| d.path == path) {
                             reload_active = true;
                         } else if self.config.is_markdown_path(&path) {
@@ -329,13 +371,24 @@ impl App {
             }
         }
 
+        if let Some(engine) = &self.search_engine {
+            for p in &modified_paths {
+                engine.invalidate_path(p);
+            }
+        }
         if rebuild_tree {
             self.rebuild_tree();
-            self.search_engine.rescan();
+            if let Some(engine) = &self.search_engine {
+                engine.rescan();
+            }
+            dirty = true;
         }
         if reload_active {
             self.reload_active_file();
+            dirty = true;
         }
+
+        dirty
     }
 
     pub fn update_viewport(&mut self, width: u16, height: u16) {
@@ -800,21 +853,36 @@ impl App {
                 if refresh {
                     let scope_dir = match *scope {
                         SearchScope::RootFolder => None,
-                        SearchScope::CurrentFolder => Some(self.current_dir.as_path()),
+                        SearchScope::CurrentFolder => Some(self.current_dir.clone()),
                     };
-                    let new_hits = match *mode {
-                        SearchMode::Files => {
-                            self.search_engine.find_files(query, &self.config, scope_dir)
-                        }
+                    match *mode {
                         SearchMode::Grep => {
-                            self.search_engine.live_grep(query, &self.config, scope_dir)
+                            if query.trim().is_empty() {
+                                self.pending_grep = None;
+                                hits.clear();
+                                *selected = 0;
+                            } else {
+                                self.pending_grep =
+                                    Some((query.clone(), *scope, Instant::now()));
+                            }
+                        }
+                        SearchMode::Files => {
+                            let root = self.root.clone();
+                            let engine = self
+                                .search_engine
+                                .get_or_insert_with(|| FffSearchEngine::new(root));
+                            *hits = engine.find_files(query, &self.config, scope_dir.as_deref());
+                            *selected = 0;
                         }
                         SearchMode::Recent => {
-                            self.search_engine.recent_files(&self.config, scope_dir)
+                            let root = self.root.clone();
+                            let engine = self
+                                .search_engine
+                                .get_or_insert_with(|| FffSearchEngine::new(root));
+                            *hits = engine.recent_files(&self.config, scope_dir.as_deref());
+                            *selected = 0;
                         }
-                    };
-                    *hits = new_hits;
-                    *selected = 0;
+                    }
                 }
             }
             Overlay::None => {}
@@ -842,8 +910,9 @@ impl App {
             self.current_dir = parent.to_path_buf();
         }
         let parsed = ParsedDocument::parse(path.to_path_buf(), raw);
-        self.search_engine.record_access(path);
+        self.ensure_search_engine().record_access(path);
         self.doc = Some(parsed);
+        self.code_cache.clear();
         self.scroll = 0;
         self.outline_selected = 0;
         self.diagnostics.clear();
@@ -865,6 +934,7 @@ impl App {
         let prev_scroll = self.scroll;
         if let Ok(raw) = fs::read_to_string(&path) {
             self.doc = Some(ParsedDocument::parse(path, raw));
+            self.code_cache.clear();
             self.rebuild_visual_rows();
             self.scroll = prev_scroll.min(self.visual_rows.len().saturating_sub(1));
             if self.harper_enabled {
@@ -898,6 +968,7 @@ impl App {
             self.viewport_width,
             self.in_file_query.as_deref(),
             &self.diagnostics,
+            &mut self.code_cache,
         );
         self.recompute_in_file_matches();
         self.scroll = self.scroll.min(self.visual_rows.len().saturating_sub(1));
@@ -912,9 +983,11 @@ impl App {
         }
     }
 
-    fn collect_tree_dir(&self, dir: &Path, depth: usize, out: &mut Vec<TreeEntry>) {
+    /// Single-pass bottom-up tree builder. Returns `true` if `dir` contains at least one
+    /// Markdown file anywhere inside, avoiding redundant `walk_markdown_files()` traversals.
+    fn collect_tree_dir(&self, dir: &Path, depth: usize, out: &mut Vec<TreeEntry>) -> bool {
         let Ok(rd) = fs::read_dir(dir) else {
-            return;
+            return false;
         };
         let mut entries: Vec<_> = rd.flatten().collect();
         entries.sort_by_key(|e| {
@@ -922,6 +995,7 @@ impl App {
             (is_file, e.file_name().to_string_lossy().to_ascii_lowercase())
         });
 
+        let mut has_md = false;
         for entry in entries {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
@@ -933,20 +1007,27 @@ impl App {
             }
             let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
             if is_dir {
-                // Only include directories that contain at least one markdown file somewhere inside.
-                if search::walk_markdown_files(&path, &self.root, &self.config).is_empty() {
-                    continue;
-                }
-                out.push(TreeEntry {
-                    path: path.clone(),
-                    name,
-                    is_dir: true,
-                    depth,
-                });
-                if self.expanded_dirs.contains(&path) {
-                    self.collect_tree_dir(&path, depth + 1, out);
+                let insert_at = out.len();
+                let expanded = self.expanded_dirs.contains(&path);
+                let child_has_md = if expanded {
+                    self.collect_tree_dir(&path, depth + 1, out)
+                } else {
+                    self.dir_has_markdown(&path)
+                };
+                if child_has_md {
+                    has_md = true;
+                    out.insert(
+                        insert_at,
+                        TreeEntry {
+                            path,
+                            name,
+                            is_dir: true,
+                            depth,
+                        },
+                    );
                 }
             } else if self.config.is_markdown_path(&path) {
+                has_md = true;
                 out.push(TreeEntry {
                     path,
                     name,
@@ -955,6 +1036,32 @@ impl App {
                 });
             }
         }
+        has_md
+    }
+
+    fn dir_has_markdown(&self, dir: &Path) -> bool {
+        let Ok(rd) = fs::read_dir(dir) else {
+            return false;
+        };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !self.config.show_dotfiles && name.starts_with('.') {
+                continue;
+            }
+            if name == "target" || name == "node_modules" || name == ".git" {
+                continue;
+            }
+            let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            if is_dir {
+                if self.dir_has_markdown(&path) {
+                    return true;
+                }
+            } else if self.config.is_markdown_path(&path) {
+                return true;
+            }
+        }
+        false
     }
 
     fn find_default_readme(&self) -> Option<PathBuf> {
@@ -1042,11 +1149,13 @@ impl App {
 
     fn open_search(&mut self, mode: SearchMode) {
         let scope = SearchScope::RootFolder;
+        let config = self.config.clone();
         let hits = match mode {
-            SearchMode::Files => self.search_engine.find_files("", &self.config, None),
-            SearchMode::Recent => self.search_engine.recent_files(&self.config, None),
+            SearchMode::Files => self.ensure_search_engine().find_files("", &config, None),
+            SearchMode::Recent => self.ensure_search_engine().recent_files(&config, None),
             SearchMode::Grep => Vec::new(),
         };
+        self.pending_grep = None;
         self.overlay = Overlay::Search {
             mode,
             scope,
