@@ -1,41 +1,15 @@
 use std::collections::HashSet;
-use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 
 use crate::config::Config;
 use crate::markdown::ParsedDocument;
 use crate::theme::Theme;
-
-/// Render a Markdown file to ANSI (or plain) text suitable for Yazi's preview pane
-/// or non-interactive terminal output.
-pub fn render_preview(
-    path: &Path,
-    width: u16,
-    height: usize,
-    scroll: usize,
-    theme_override: Option<&str>,
-    config: &Config,
-) -> Result<String> {
-    let raw = fs::read_to_string(path)
-        .with_context(|| format!("Failed to read {}", path.display()))?;
-    let (rendered, _total) = render_preview_text(
-        path,
-        &raw,
-        width,
-        height,
-        scroll,
-        theme_override,
-        true,
-        config,
-    );
-    Ok(rendered)
-}
 
 /// Render Markdown text to ANSI (when `use_color` is true) or plain text.
 /// Returns `(rendered_output, total_line_count)`.
