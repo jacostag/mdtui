@@ -5,7 +5,8 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use arboard::Clipboard;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::layout::Rect;
 use ratatui::text::Line;
 use ratatui_image::picker::Picker;
 use ratatui_image::protocol::StatefulProtocol;
@@ -17,6 +18,15 @@ use crate::markdown::{DocBlock, ParsedDocument, VisualRow};
 use crate::search::{self, FffSearchEngine, SearchHit, SearchScope};
 use crate::theme::Theme;
 use crate::watcher::{FileWatcher, WatchEvent};
+
+/// Screen rects captured during rendering for mouse hit-testing.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LayoutRects {
+    pub sidebar: Option<Rect>,
+    pub viewer: Option<Rect>,
+    pub viewer_inner: Option<Rect>,
+    pub outline: Option<Rect>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pane {
@@ -54,6 +64,8 @@ pub enum Overlay {
     },
     InFileSearch {
         query: String,
+        prev_query: Option<String>,
+        prev_scroll: usize,
     },
     ThemePicker {
         themes: Vec<&'static str>,
@@ -95,6 +107,7 @@ pub struct App {
     pub sidebar_open: bool,
     pub outline_open: bool,
     pub overlay: Overlay,
+    pub layout_rects: LayoutRects,
 
     // File explorer
     pub tree: Vec<TreeEntry>,
@@ -105,6 +118,8 @@ pub struct App {
     pub doc: Option<ParsedDocument>,
     pub visual_rows: Vec<VisualRow>,
     pub scroll: usize,
+    /// Focused visual row used by gutter indicator (`▍`), folding, link open, and yank.
+    pub active_row: usize,
     pub viewport_height: usize,
     pub viewport_width: u16,
     pub outline_selected: usize,
@@ -124,6 +139,9 @@ pub struct App {
     // Search engine (fff-search, lazy-initialized in stdin/pager mode)
     pub search_engine: Option<FffSearchEngine>,
     pending_grep: Option<(String, SearchScope, Instant)>,
+
+    // Live split preview cache for Overlay::Search
+    pub search_preview_cache: Option<(PathBuf, Option<usize>, Vec<Line<'static>>)>,
 
     // Cached syntect-highlighted code blocks per (block_index, theme_name)
     code_cache: HashMap<(usize, String), Vec<Line<'static>>>,
@@ -192,12 +210,14 @@ impl App {
             sidebar_open,
             outline_open: false,
             overlay: Overlay::None,
+            layout_rects: LayoutRects::default(),
             tree: Vec::new(),
             tree_selected: 0,
             expanded_dirs,
             doc: None,
             visual_rows: Vec::new(),
             scroll: 0,
+            active_row: 0,
             viewport_height: 30,
             viewport_width: 80,
             outline_selected: 0,
@@ -209,6 +229,7 @@ impl App {
             history_forward: Vec::new(),
             search_engine,
             pending_grep: None,
+            search_preview_cache: None,
             code_cache: HashMap::new(),
             harper_enabled: false,
             harper_loading: false,
@@ -263,12 +284,14 @@ impl App {
             sidebar_open: false,
             outline_open: false,
             overlay: Overlay::None,
+            layout_rects: LayoutRects::default(),
             tree: Vec::new(),
             tree_selected: 0,
             expanded_dirs: HashSet::new(),
             doc: Some(doc),
             visual_rows: Vec::new(),
             scroll: 0,
+            active_row: 0,
             viewport_height: 30,
             viewport_width: 80,
             outline_selected: 0,
@@ -280,6 +303,7 @@ impl App {
             history_forward: Vec::new(),
             search_engine: None,
             pending_grep: None,
+            search_preview_cache: None,
             code_cache: HashMap::new(),
             harper_enabled: false,
             harper_loading: false,
@@ -345,6 +369,7 @@ impl App {
                         *hits = new_hits;
                         *selected = 0;
                     }
+                    self.update_search_preview();
                     dirty = true;
                 }
             }
@@ -401,10 +426,137 @@ impl App {
         }
     }
 
+    pub fn handle_mouse(&mut self, mouse: MouseEvent) -> bool {
+        let col = mouse.column;
+        let row = mouse.row;
+        let in_rect = |r: Option<Rect>| -> Option<Rect> {
+            let rect = r?;
+            if col >= rect.x
+                && col < rect.x.saturating_add(rect.width)
+                && row >= rect.y
+                && row < rect.y.saturating_add(rect.height)
+            {
+                Some(rect)
+            } else {
+                None
+            }
+        };
+
+        // Wheel events scroll the active modal or the hovered pane.
+        match mouse.kind {
+            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
+                let down = mouse.kind == MouseEventKind::ScrollDown;
+                if !matches!(self.overlay, Overlay::None) {
+                    let key = if down {
+                        KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)
+                    } else {
+                        KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)
+                    };
+                    self.handle_overlay_key(key);
+                    return true;
+                }
+                if in_rect(self.layout_rects.sidebar).is_some() {
+                    if !self.tree.is_empty() {
+                        if down {
+                            self.tree_selected = (self.tree_selected + 1).min(self.tree.len() - 1);
+                        } else {
+                            self.tree_selected = self.tree_selected.saturating_sub(1);
+                        }
+                        return true;
+                    }
+                    return false;
+                }
+                if in_rect(self.layout_rects.outline).is_some() {
+                    let count = self.doc.as_ref().map(|d| d.headings.len()).unwrap_or(0);
+                    if count > 0 {
+                        if down {
+                            self.outline_selected = (self.outline_selected + 1).min(count - 1);
+                        } else {
+                            self.outline_selected = self.outline_selected.saturating_sub(1);
+                        }
+                        return true;
+                    }
+                    return false;
+                }
+                self.scroll_by(if down { 3 } else { -3 });
+                return true;
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                if !matches!(self.overlay, Overlay::None) {
+                    return false;
+                }
+                if let Some(rect) = in_rect(self.layout_rects.sidebar) {
+                    self.active_pane = Pane::Sidebar;
+                    let idx = row.saturating_sub(rect.y + 1) as usize;
+                    if idx < self.tree.len() {
+                        self.tree_selected = idx;
+                        let entry = self.tree[idx].clone();
+                        if entry.is_dir {
+                            if !self.expanded_dirs.insert(entry.path.clone()) {
+                                self.expanded_dirs.remove(&entry.path);
+                            }
+                            self.current_dir = entry.path;
+                            self.rebuild_tree();
+                        } else {
+                            self.open_file(&entry.path, None, true);
+                            self.active_pane = Pane::Viewer;
+                        }
+                    }
+                    return true;
+                }
+                if let Some(rect) = in_rect(self.layout_rects.outline) {
+                    self.active_pane = Pane::Outline;
+                    let idx = row.saturating_sub(rect.y + 1) as usize;
+                    if let Some(target_line) = self
+                        .doc
+                        .as_ref()
+                        .and_then(|d| d.headings.get(idx))
+                        .map(|h| h.source_line)
+                    {
+                        self.outline_selected = idx;
+                        self.scroll_to_source_line(target_line);
+                        self.active_pane = Pane::Viewer;
+                    }
+                    return true;
+                }
+                if let Some(inner) = in_rect(self.layout_rects.viewer_inner) {
+                    self.active_pane = Pane::Viewer;
+                    let clicked = self.scroll + row.saturating_sub(inner.y) as usize;
+                    if clicked < self.visual_rows.len() {
+                        self.active_row = clicked;
+                        self.sync_outline_to_scroll();
+                        if !self.visual_rows[clicked].links.is_empty() {
+                            self.activate_link_at_cursor();
+                        }
+                    }
+                    return true;
+                }
+                if in_rect(self.layout_rects.viewer).is_some() {
+                    self.active_pane = Pane::Viewer;
+                    return true;
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
     pub fn handle_key(&mut self, key: KeyEvent) -> AppAction {
         // Clear pending multi-key prefix on Escape
         if key.code == KeyCode::Esc {
             self.pending_key = None;
+            if let Overlay::InFileSearch {
+                prev_query,
+                prev_scroll,
+                ..
+            } = std::mem::replace(&mut self.overlay, Overlay::None)
+            {
+                self.in_file_query = prev_query;
+                self.rebuild_visual_rows();
+                self.scroll = prev_scroll.min(self.visual_rows.len().saturating_sub(1));
+                self.active_row = self.scroll;
+                return AppAction::None;
+            }
             if !matches!(self.overlay, Overlay::None) {
                 self.overlay = Overlay::None;
                 return AppAction::None;
@@ -547,6 +699,8 @@ impl App {
             KeyCode::Char('/') => {
                 self.overlay = Overlay::InFileSearch {
                     query: self.in_file_query.clone().unwrap_or_default(),
+                    prev_query: self.in_file_query.clone(),
+                    prev_scroll: self.scroll,
                 };
                 return AppAction::None;
             }
@@ -697,25 +851,47 @@ impl App {
                     self.overlay = Overlay::None;
                 }
             }
-            Overlay::InFileSearch { query } => match key.code {
-                KeyCode::Enter => {
+            Overlay::InFileSearch { query, .. } => {
+                let mut changed = false;
+                match key.code {
+                    KeyCode::Enter => {
+                        let q = query.trim().to_string();
+                        self.in_file_query = if q.is_empty() { None } else { Some(q) };
+                        self.overlay = Overlay::None;
+                        self.rebuild_visual_rows();
+                        if !self.search_matches.is_empty() {
+                            self.jump_search_match(true);
+                        }
+                    }
+                    KeyCode::Backspace => {
+                        query.pop();
+                        changed = true;
+                    }
+                    KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        query.push(c);
+                        changed = true;
+                    }
+                    _ => {}
+                }
+                if changed {
                     let q = query.trim().to_string();
                     self.in_file_query = if q.is_empty() { None } else { Some(q) };
-                    self.overlay = Overlay::None;
                     self.rebuild_visual_rows();
-                    self.recompute_in_file_matches();
-                    self.jump_search_match(true);
+                    if let Some(&first) = self.search_matches.first() {
+                        self.scroll = first;
+                        self.active_row = first;
+                        self.match_cursor = 0;
+                        self.sync_outline_to_scroll();
+                    }
                 }
-                KeyCode::Backspace => {
-                    query.pop();
-                }
-                KeyCode::Char(c) => {
-                    query.push(c);
-                }
-                _ => {}
-            },
-            Overlay::ThemePicker { themes, selected } => match key.code {
-                KeyCode::Char('j') | KeyCode::Down => {
+            }
+            Overlay::ThemePicker { themes, selected } => {
+                let is_ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+                let move_down = matches!(key.code, KeyCode::Down | KeyCode::Char('j'))
+                    || (is_ctrl && key.code == KeyCode::Char('n'));
+                let move_up = matches!(key.code, KeyCode::Up | KeyCode::Char('k'))
+                    || (is_ctrl && key.code == KeyCode::Char('p'));
+                if move_down {
                     if !themes.is_empty() {
                         *selected = (*selected + 1) % themes.len();
                         let name = themes[*selected];
@@ -723,8 +899,7 @@ impl App {
                             Theme::by_name(name).with_overrides(&self.config.theme_overrides);
                         self.rebuild_visual_rows();
                     }
-                }
-                KeyCode::Char('k') | KeyCode::Up => {
+                } else if move_up {
                     if !themes.is_empty() {
                         *selected = if *selected == 0 {
                             themes.len() - 1
@@ -736,76 +911,86 @@ impl App {
                             Theme::by_name(name).with_overrides(&self.config.theme_overrides);
                         self.rebuild_visual_rows();
                     }
-                }
-                KeyCode::Enter => {
+                } else if key.code == KeyCode::Enter {
                     let name = themes[*selected].to_string();
                     self.config.theme = name.clone();
                     let _ = self.config.save();
                     self.status_message = format!("Theme set to {}", self.theme.display_name);
                     self.overlay = Overlay::None;
                 }
-                _ => {}
-            },
-            Overlay::Harper { selected } => match key.code {
-                KeyCode::Char('j') | KeyCode::Down => {
+            }
+            Overlay::Harper { selected } => {
+                let is_ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+                let move_down = matches!(key.code, KeyCode::Down)
+                    || matches!(key.code, KeyCode::Char('j'))
+                    || (is_ctrl && key.code == KeyCode::Char('n'));
+                let move_up = matches!(key.code, KeyCode::Up)
+                    || matches!(key.code, KeyCode::Char('k'))
+                    || (is_ctrl && key.code == KeyCode::Char('p'));
+                if move_down {
                     if !self.diagnostics.is_empty() {
                         *selected = (*selected + 1).min(self.diagnostics.len() - 1);
                         let line = self.diagnostics[*selected].line;
                         self.scroll_to_source_line(line);
                     }
-                }
-                KeyCode::Char('k') | KeyCode::Up => {
+                } else if move_up {
                     if !self.diagnostics.is_empty() {
                         *selected = selected.saturating_sub(1);
                         let line = self.diagnostics[*selected].line;
                         self.scroll_to_source_line(line);
                     }
-                }
-                KeyCode::Enter => {
-                    let idx = *selected;
-                    if let (Some(doc), Some(diag)) = (
-                        self.doc.as_ref().map(|d| d.path.clone()),
-                        self.diagnostics.get(idx).cloned(),
-                    ) {
-                        if let Some(fix) = diag.suggestions.first() {
-                            match harper::apply_quick_fix(&doc, &diag, fix) {
-                                Ok(_) => {
-                                    self.status_message = format!(
-                                        "Applied Harper fix: \"{}\" → \"{fix}\"",
-                                        diag.original_text
-                                    );
-                                    self.reload_active_file();
-                                    self.run_harper_async();
-                                }
-                                Err(e) => {
-                                    self.status_message = format!("Harper fix failed: {e}");
+                } else {
+                    match key.code {
+                        KeyCode::Enter => {
+                            let idx = *selected;
+                            if let (Some(doc), Some(diag)) = (
+                                self.doc.as_ref().map(|d| d.path.clone()),
+                                self.diagnostics.get(idx).cloned(),
+                            ) {
+                                if let Some(fix) = diag.suggestions.first() {
+                                    match harper::apply_quick_fix(&doc, &diag, fix) {
+                                        Ok(_) => {
+                                            self.status_message = format!(
+                                                "Applied Harper fix: \"{}\" → \"{fix}\"",
+                                                diag.original_text
+                                            );
+                                            self.reload_active_file();
+                                            self.run_harper_async();
+                                        }
+                                        Err(e) => {
+                                            self.status_message = format!("Harper fix failed: {e}");
+                                        }
+                                    }
+                                } else {
+                                    self.scroll_to_source_line(diag.line);
+                                    self.overlay = Overlay::None;
                                 }
                             }
-                        } else {
-                            self.scroll_to_source_line(diag.line);
+                        }
+                        KeyCode::Char('a') => {
+                            if let Some(diag) = self.diagnostics.get(*selected).cloned() {
+                                let dict_path = self
+                                    .config
+                                    .harper
+                                    .user_dictionary
+                                    .clone()
+                                    .unwrap_or_else(Config::default_dictionary_path);
+                                let _ = harper::add_to_user_dictionary(
+                                    &dict_path,
+                                    &diag.original_text,
+                                );
+                                self.status_message =
+                                    format!("Added \"{}\" to user dictionary", diag.original_text);
+                                self.run_harper_async();
+                            }
+                        }
+                        KeyCode::Char('q') => {
                             self.overlay = Overlay::None;
                         }
+                        _ => {}
                     }
                 }
-                KeyCode::Char('a') => {
-                    if let Some(diag) = self.diagnostics.get(*selected).cloned() {
-                        let dict_path = self
-                            .config
-                            .harper
-                            .user_dictionary
-                            .clone()
-                            .unwrap_or_else(Config::default_dictionary_path);
-                        let _ = harper::add_to_user_dictionary(&dict_path, &diag.original_text);
-                        self.status_message =
-                            format!("Added \"{}\" to user dictionary", diag.original_text);
-                        self.run_harper_async();
-                    }
-                }
-                KeyCode::Char('q') => {
-                    self.overlay = Overlay::None;
-                }
-                _ => {}
-            },
+            }
             Overlay::Search {
                 mode,
                 scope,
@@ -814,22 +999,26 @@ impl App {
                 selected,
             } => {
                 let mut refresh = false;
-                if key.code == KeyCode::Tab
-                    || (key.modifiers.contains(KeyModifiers::CONTROL)
-                        && key.code == KeyCode::Char('s'))
-                {
+                let mut selection_changed = false;
+                let is_ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+                if key.code == KeyCode::Tab || (is_ctrl && key.code == KeyCode::Char('s')) {
                     *scope = scope.toggle();
                     refresh = true;
+                } else if matches!(key.code, KeyCode::Down)
+                    || (is_ctrl && matches!(key.code, KeyCode::Char('j') | KeyCode::Char('n')))
+                {
+                    if !hits.is_empty() {
+                        *selected = (*selected + 1).min(hits.len() - 1);
+                        selection_changed = true;
+                    }
+                } else if matches!(key.code, KeyCode::Up)
+                    || (is_ctrl && matches!(key.code, KeyCode::Char('k') | KeyCode::Char('p')))
+                {
+                    let prev = *selected;
+                    *selected = selected.saturating_sub(1);
+                    selection_changed = *selected != prev;
                 } else {
                     match key.code {
-                        KeyCode::Down => {
-                            if !hits.is_empty() {
-                                *selected = (*selected + 1).min(hits.len() - 1);
-                            }
-                        }
-                        KeyCode::Up => {
-                            *selected = selected.saturating_sub(1);
-                        }
                         KeyCode::Enter => {
                             if let Some(hit) = hits.get(*selected).cloned() {
                                 self.overlay = Overlay::None;
@@ -842,7 +1031,7 @@ impl App {
                             query.pop();
                             refresh = true;
                         }
-                        KeyCode::Char(c) => {
+                        KeyCode::Char(c) if !is_ctrl => {
                             query.push(c);
                             refresh = true;
                         }
@@ -861,6 +1050,7 @@ impl App {
                                 self.pending_grep = None;
                                 hits.clear();
                                 *selected = 0;
+                                selection_changed = true;
                             } else {
                                 self.pending_grep =
                                     Some((query.clone(), *scope, Instant::now()));
@@ -873,6 +1063,7 @@ impl App {
                                 .get_or_insert_with(|| FffSearchEngine::new(root));
                             *hits = engine.find_files(query, &self.config, scope_dir.as_deref());
                             *selected = 0;
+                            selection_changed = true;
                         }
                         SearchMode::Recent => {
                             let root = self.root.clone();
@@ -881,8 +1072,13 @@ impl App {
                                 .get_or_insert_with(|| FffSearchEngine::new(root));
                             *hits = engine.recent_files(&self.config, scope_dir.as_deref());
                             *selected = 0;
+                            selection_changed = true;
                         }
                     }
+                }
+
+                if selection_changed {
+                    self.update_search_preview();
                 }
             }
             Overlay::None => {}
@@ -914,6 +1110,7 @@ impl App {
         self.doc = Some(parsed);
         self.code_cache.clear();
         self.scroll = 0;
+        self.active_row = 0;
         self.outline_selected = 0;
         self.diagnostics.clear();
         self.rebuild_visual_rows();
@@ -937,6 +1134,8 @@ impl App {
             self.code_cache.clear();
             self.rebuild_visual_rows();
             self.scroll = prev_scroll.min(self.visual_rows.len().saturating_sub(1));
+            self.active_row = self.active_row.min(self.visual_rows.len().saturating_sub(1));
+            self.sync_outline_to_scroll();
             if self.harper_enabled {
                 self.run_harper_async();
             }
@@ -969,9 +1168,12 @@ impl App {
             self.in_file_query.as_deref(),
             &self.diagnostics,
             &mut self.code_cache,
+            self.config.show_code_line_numbers,
         );
         self.recompute_in_file_matches();
-        self.scroll = self.scroll.min(self.visual_rows.len().saturating_sub(1));
+        let max_idx = self.visual_rows.len().saturating_sub(1);
+        self.scroll = self.scroll.min(max_idx);
+        self.active_row = self.active_row.min(max_idx);
     }
 
     pub fn rebuild_tree(&mut self) {
@@ -1095,10 +1297,10 @@ impl App {
         let path = doc.path.clone();
         let cur_idx = self
             .visual_rows
-            .get(self.scroll)
+            .get(self.active_row)
             .map(|r| r.block_index)
             .unwrap_or(0);
-        // Find the nearest heading at or above the current block.
+        // Find the nearest heading at or above the active row.
         let heading_idx = doc
             .headings
             .iter()
@@ -1163,6 +1365,60 @@ impl App {
             hits,
             selected: 0,
         };
+        self.update_search_preview();
+    }
+
+    /// Update the live Markdown preview cached for the currently highlighted search hit.
+    pub fn update_search_preview(&mut self) {
+        if !self.config.search_preview {
+            self.search_preview_cache = None;
+            return;
+        }
+        let target = match &self.overlay {
+            Overlay::Search { hits, selected, .. } => {
+                hits.get(*selected).map(|h| (h.path.clone(), h.line))
+            }
+            _ => None,
+        };
+        let Some((path, line)) = target else {
+            self.search_preview_cache = None;
+            return;
+        };
+        if let Some((cached_path, cached_line, _)) = &self.search_preview_cache {
+            if *cached_path == path && *cached_line == line {
+                return;
+            }
+        }
+        let Ok(raw) = fs::read_to_string(&path) else {
+            self.search_preview_cache = None;
+            return;
+        };
+        let doc = ParsedDocument::parse(path.clone(), raw);
+        let mut temp_cache = HashMap::new();
+        let rows = doc.render_visual_rows(
+            &self.theme,
+            &HashSet::new(),
+            &self.config.kitty.heading_scales,
+            false,
+            false,
+            0,
+            60,
+            None,
+            &[],
+            &mut temp_cache,
+            self.config.show_code_line_numbers,
+        );
+        let start = line
+            .and_then(|l| rows.iter().position(|r| r.source_line >= l))
+            .map(|p| p.saturating_sub(3))
+            .unwrap_or(0);
+        let preview_lines: Vec<Line<'static>> = rows
+            .into_iter()
+            .skip(start)
+            .take(40)
+            .map(|r| r.line)
+            .collect();
+        self.search_preview_cache = Some((path, line, preview_lines));
     }
 
     fn open_theme_picker(&mut self) {
@@ -1207,11 +1463,15 @@ impl App {
         let max_scroll = self.visual_rows.len().saturating_sub(1) as isize;
         let next = (self.scroll as isize + delta).clamp(0, max_scroll) as usize;
         self.scroll = next;
+        self.active_row = next;
+        self.sync_outline_to_scroll();
     }
 
     fn scroll_to_bottom(&mut self) {
         let end = self.visual_rows.len().saturating_sub(self.viewport_height.max(1));
         self.scroll = end;
+        self.active_row = self.visual_rows.len().saturating_sub(1);
+        self.sync_outline_to_scroll();
     }
 
     fn scroll_to_source_line(&mut self, line: usize) {
@@ -1221,14 +1481,40 @@ impl App {
             .position(|r| r.source_line >= line)
         {
             self.scroll = pos;
+            self.active_row = pos;
+            self.sync_outline_to_scroll();
+        }
+    }
+
+    /// Highlight the Outline heading matching the current reading position.
+    pub fn sync_outline_to_scroll(&mut self) {
+        let Some(doc) = &self.doc else {
+            return;
+        };
+        if doc.headings.is_empty() {
+            return;
+        }
+        let line = self.current_source_line();
+        if let Some(idx) = active_outline_index(&doc.headings, line) {
+            self.outline_selected = idx;
         }
     }
 
     pub fn current_source_line(&self) -> usize {
         self.visual_rows
-            .get(self.scroll)
+            .get(self.active_row)
+            .or_else(|| self.visual_rows.get(self.scroll))
             .map(|r| r.source_line)
             .unwrap_or(1)
+    }
+
+    pub fn scroll_percent(&self) -> u16 {
+        let total = self.visual_rows.len();
+        if total <= 1 {
+            return 100;
+        }
+        let end = self.scroll.saturating_add(self.viewport_height).min(total);
+        ((end as u32 * 100) / total as u32).clamp(1, 100) as u16
     }
 
     fn recompute_in_file_matches(&mut self) {
@@ -1263,6 +1549,8 @@ impl App {
         }
         let target = self.search_matches[self.match_cursor];
         self.scroll = target;
+        self.active_row = target;
+        self.sync_outline_to_scroll();
         self.status_message = format!(
             "Match {}/{}",
             self.match_cursor + 1,
@@ -1293,11 +1581,17 @@ impl App {
             }
             self.open_file(&next.path, None, false);
             self.scroll = next.scroll.min(self.visual_rows.len().saturating_sub(1));
+            self.active_row = self.scroll;
+            self.sync_outline_to_scroll();
         }
     }
 
     fn activate_link_at_cursor(&mut self) {
-        let Some(row) = self.visual_rows.get(self.scroll) else {
+        let Some(row) = self
+            .visual_rows
+            .get(self.active_row)
+            .or_else(|| self.visual_rows.get(self.scroll))
+        else {
             return;
         };
         let Some(link) = row.links.first().cloned() else {
@@ -1326,7 +1620,7 @@ impl App {
         };
         let cur_idx = self
             .visual_rows
-            .get(self.scroll)
+            .get(self.active_row)
             .map(|r| r.block_index)
             .unwrap_or(0);
         let code = doc
@@ -1356,7 +1650,7 @@ impl App {
         };
         let cur_idx = self
             .visual_rows
-            .get(self.scroll)
+            .get(self.active_row)
             .map(|r| r.block_index)
             .unwrap_or(0);
         let start = doc
@@ -1401,5 +1695,56 @@ impl App {
             self.image_cache.insert(path.to_path_buf(), protocol);
         }
         self.image_cache.get_mut(path)
+    }
+}
+
+/// Find the outline heading index at or immediately above `source_line`.
+pub fn active_outline_index(
+    headings: &[crate::markdown::HeadingEntry],
+    source_line: usize,
+) -> Option<usize> {
+    headings
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, h)| h.source_line <= source_line)
+        .map(|(idx, _)| idx)
+        .or_else(|| (!headings.is_empty()).then_some(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::markdown::HeadingEntry;
+
+    #[test]
+    fn active_outline_index_tracks_current_section() {
+        let headings = vec![
+            HeadingEntry {
+                block_index: 0,
+                level: 1,
+                text: "Intro".into(),
+                source_line: 1,
+            },
+            HeadingEntry {
+                block_index: 4,
+                level: 2,
+                text: "Setup".into(),
+                source_line: 10,
+            },
+            HeadingEntry {
+                block_index: 9,
+                level: 2,
+                text: "Usage".into(),
+                source_line: 25,
+            },
+        ];
+
+        assert_eq!(active_outline_index(&headings, 1), Some(0));
+        assert_eq!(active_outline_index(&headings, 9), Some(0));
+        assert_eq!(active_outline_index(&headings, 10), Some(1));
+        assert_eq!(active_outline_index(&headings, 24), Some(1));
+        assert_eq!(active_outline_index(&headings, 40), Some(2));
+        assert_eq!(active_outline_index(&[], 5), None);
     }
 }
