@@ -239,19 +239,25 @@ fn run_event_loop(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     app: &mut App,
 ) -> Result<()> {
+    let mut dirty = true;
     loop {
-        app.tick();
+        if app.tick() {
+            dirty = true;
+        }
 
-        let mut osc66_overlays = Vec::new();
-        terminal.draw(|frame| {
-            osc66_overlays = ui::render(frame, app);
-        })?;
-        // Emit deferred Kitty OSC 66 text-sizing sequences after Ratatui flushes its grid.
-        let _ = kitty::flush_osc66_overlays(&osc66_overlays);
+        if dirty {
+            let mut osc66_overlays = Vec::new();
+            terminal.draw(|frame| {
+                osc66_overlays = ui::render(frame, app);
+            })?;
+            // Emit deferred Kitty OSC 66 text-sizing sequences after Ratatui flushes its grid.
+            let _ = kitty::flush_osc66_overlays(&osc66_overlays);
+            dirty = false;
+        }
 
-        if event::poll(Duration::from_millis(80))? {
-            if let Event::Key(key) = event::read()? {
-                if key.kind == KeyEventKind::Press {
+        if event::poll(Duration::from_millis(50))? {
+            match event::read()? {
+                Event::Key(key) if key.kind == KeyEventKind::Press => {
                     match app.handle_key(key) {
                         AppAction::None => {}
                         AppAction::Quit => break,
@@ -259,7 +265,12 @@ fn run_event_loop(
                             launch_editor_suspended(terminal, app, &path, line)?;
                         }
                     }
+                    dirty = true;
                 }
+                Event::Resize(_, _) => {
+                    dirty = true;
+                }
+                _ => {}
             }
         }
     }
