@@ -81,6 +81,17 @@ jobs:
             > SHA256SUMS.txt)
           ls -lh dist/
 
+      - name: Extract release notes for this version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          mkdir -p dist
+          TAG="${GITHUB_REF_NAME}"
+          awk -v tag="$TAG" '
+            $0 ~ "^##[[:space:]]+" tag "([^0-9.]|$)" { found=1; next }
+            found && /^##[[:space:]]+/ { exit }
+            found { print }
+          ' CHANGELOG.md > dist/RELEASE_NOTES.md
+
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
@@ -91,5 +102,6 @@ jobs:
             dist/*.rpm
             dist/*.pkg.tar.zst
             dist/SHA256SUMS.txt
+          body_path: dist/RELEASE_NOTES.md
           generate_release_notes: true
           make_latest: "true"
