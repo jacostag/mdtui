@@ -4,6 +4,11 @@ show_dotfiles = false
 sidebar_open = true
 sidebar_width = 30
 outline_width = 28
+reading_padding = 2
+# Maximum centered reading column width in characters (0 disables centering)
+max_reading_width = 96
+show_code_line_numbers = true
+search_preview = true
 
 [theme_overrides]
 # h1 = "#f38ba8"
