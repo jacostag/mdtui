@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Mdtui
+GenericName=Markdown Viewer
+Comment=Fast terminal Markdown viewer & searcher with fff-search, Kitty graphics, OSC 66 text sizing, folding, and Harper
+Exec=mdtui %f
+Icon=mdtui
+Terminal=true
+Categories=Utility;TextTools;ConsoleOnly;
+MimeType=text/markdown;text/x-markdown;
+Keywords=markdown;md;viewer;tui;ratatui;kitty;
+StartupNotify=false
