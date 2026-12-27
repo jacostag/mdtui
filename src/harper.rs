@@ -101,21 +101,19 @@ fn run_lint(text: &str, dialect_name: &str, dict_path: &Path) -> Vec<LintDiagnos
 
     let base_dict = FstDictionary::curated();
     let user_words = load_user_words(dict_path);
-    let dict: Arc<dyn harper_core::spell::Dictionary> = if user_words.is_empty() {
-        base_dict
-    } else {
+    let mut merged = harper_core::spell::MergedDictionary::new();
+    merged.add_dictionary(base_dict);
+    if !user_words.is_empty() {
         let mut custom = MutableDictionary::new();
         for w in user_words {
             custom.append_word_str(&w, Default::default());
         }
-        let mut merged = harper_core::spell::MergedDictionary::new();
-        merged.add_dictionary(base_dict);
         merged.add_dictionary(Arc::new(custom));
-        Arc::new(merged)
-    };
+    }
+    let dict = Arc::new(merged);
 
     let parser = Markdown::default();
-    let document = Document::new(text, &parser, &dict);
+    let document = Document::new(text, &parser, dict.as_ref());
     let mut linter = LintGroup::new_curated(dict, dialect);
     let lints = linter.lint(&document);
 
