@@ -494,7 +494,7 @@ fn render_overlay(frame: &mut Frame<'_>, area: Rect, app: &App) {
                             .unwrap_or_default();
                         ListItem::new(Line::from(vec![
                             Span::styled(
-                                format!("L{}:{} ", d.line, d.col),
+                                format!("L{}:{} [{}] ", d.line, d.col, d.kind),
                                 Style::default().fg(theme.lint_warn),
                             ),
                             Span::styled(d.message.clone(), Style::default().fg(theme.fg)),
