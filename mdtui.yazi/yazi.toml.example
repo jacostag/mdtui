@@ -1,0 +1,9 @@
+# Add to ~/.config/yazi/yazi.toml
+
+[plugin]
+prepend_previewers = [
+  { url = "*.md", run = "mdtui" },
+  { url = "*.markdown", run = "mdtui" },
+  { url = "*.mdx", run = "mdtui" },
+  { url = "*.mkd", run = "mdtui" },
+]
