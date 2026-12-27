@@ -638,6 +638,7 @@ impl ParsedDocument {
         search_query: Option<&str>,
         diagnostics: &[LintDiagnostic],
         code_cache: &mut HashMap<(usize, String), Vec<Line<'static>>>,
+        show_code_line_numbers: bool,
     ) -> Vec<VisualRow> {
         let mut rows = Vec::new();
         let mut folded_level: Option<u8> = None;
@@ -645,11 +646,18 @@ impl ParsedDocument {
             .map(str::trim)
             .filter(|q| !q.is_empty())
             .map(str::to_ascii_lowercase);
-        let mut lint_severity: HashMap<usize, bool> = HashMap::new();
+
+        // Map each 1-indexed source line to its flagged (start_char, end_char, is_error) ranges.
+        let mut lint_ranges: HashMap<usize, Vec<(usize, usize, bool)>> = HashMap::new();
         for d in diagnostics {
-            let entry = lint_severity.entry(d.line).or_insert(false);
-            *entry = *entry || d.is_error;
+            let start = d.col.saturating_sub(1);
+            let len = d.original_text.chars().count().max(1);
+            lint_ranges
+                .entry(d.line)
+                .or_default()
+                .push((start, start + len, d.is_error));
         }
+
         let max_w = viewport_width.max(20) as usize;
 
         for (block_idx, block) in self.blocks.iter().enumerate() {
@@ -670,9 +678,17 @@ impl ParsedDocument {
             }
 
             let src_line = block.source_line().unwrap_or(1);
-            let lint_color = lint_severity
+            let line_lints: &[(usize, usize, bool)] = lint_ranges
                 .get(&src_line)
-                .map(|&is_err| if is_err { theme.lint_error } else { theme.lint_warn });
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let heading_lint_color = if line_lints.is_empty() {
+                None
+            } else if line_lints.iter().any(|(_, _, is_err)| *is_err) {
+                Some(theme.lint_error)
+            } else {
+                Some(theme.lint_warn)
+            };
 
             match block {
                 DocBlock::Frontmatter { lines, .. } => {
@@ -712,12 +728,18 @@ impl ParsedDocument {
                     let color = theme.heading_color(*level);
                     let scale = heading_scales[(level.saturating_sub(1) as usize).min(5)];
                     let effective_rows = scale.effective_rows(text_sizing_enabled);
-                    let hashes = "#".repeat(*level as usize);
-                    let display = format!("{marker}{hashes} {text}");
+                    let use_scaled_heading = text_sizing_enabled && scale.scale > 1;
+                    // In Kitty OSC 66 mode, drop literal `#` hashes — the larger scaled font conveys level cleanly.
+                    let display = if use_scaled_heading {
+                        format!("{marker}{text}")
+                    } else {
+                        let hashes = "#".repeat(*level as usize);
+                        format!("{marker}{hashes} {text}")
+                    };
                     let links: Vec<String> = runs.iter().filter_map(|r| r.link.clone()).collect();
 
                     let mut style = Style::default().fg(color).add_modifier(Modifier::BOLD);
-                    if let Some(lc) = lint_color {
+                    if let Some(lc) = heading_lint_color {
                         style = style.underline_color(lc).add_modifier(Modifier::UNDERLINED);
                     }
                     let line = highlight_search(
@@ -750,16 +772,19 @@ impl ParsedDocument {
                     }
                 }
                 DocBlock::Paragraph { runs, .. } => {
-                    let (line, plain, links) = runs_to_line(runs, theme, lint_color, "");
-                    let line = highlight_search(line, query_lower.as_deref(), theme);
-                    rows.push(VisualRow {
-                        line,
-                        source_line: src_line,
-                        block_index: block_idx,
-                        kind: VisualRowKind::Normal,
-                        links,
-                        plain_text: plain,
-                    });
+                    let (line, _plain, links) = runs_to_line(runs, theme, line_lints, "");
+                    let wrapped = wrap_styled_line(line.spans, max_w, "");
+                    for (widx, wline) in wrapped.into_iter().enumerate() {
+                        let plain = line_plain_text(&wline);
+                        rows.push(VisualRow {
+                            line: highlight_search(wline, query_lower.as_deref(), theme),
+                            source_line: src_line,
+                            block_index: block_idx,
+                            kind: VisualRowKind::Normal,
+                            links: if widx == 0 { links.clone() } else { Vec::new() },
+                            plain_text: plain,
+                        });
+                    }
                 }
                 DocBlock::ListItem {
                     depth,
@@ -775,30 +800,34 @@ impl ParsedDocument {
                         (None, Some(n)) => format!("{indent}{n}. "),
                         (None, None) => format!("{indent}• "),
                     };
+                    let continuation = " ".repeat(bullet.chars().count());
                     let marker_color = if *task == Some(true) {
                         theme.task_done
                     } else {
                         theme.list_marker
                     };
-                    let (mut line, plain, links) = runs_to_line(runs, theme, lint_color, "");
+                    let (mut line, _plain, links) = runs_to_line(runs, theme, line_lints, "");
                     line.spans
-                        .insert(0, Span::styled(bullet.clone(), Style::default().fg(marker_color)));
-                    let line = highlight_search(line, query_lower.as_deref(), theme);
-                    rows.push(VisualRow {
-                        line,
-                        source_line: src_line,
-                        block_index: block_idx,
-                        kind: VisualRowKind::Normal,
-                        links,
-                        plain_text: format!("{bullet}{plain}"),
-                    });
+                        .insert(0, Span::styled(bullet, Style::default().fg(marker_color)));
+                    let wrapped = wrap_styled_line(line.spans, max_w, &continuation);
+                    for (widx, wline) in wrapped.into_iter().enumerate() {
+                        let plain = line_plain_text(&wline);
+                        rows.push(VisualRow {
+                            line: highlight_search(wline, query_lower.as_deref(), theme),
+                            source_line: src_line,
+                            block_index: block_idx,
+                            kind: VisualRowKind::Normal,
+                            links: if widx == 0 { links.clone() } else { Vec::new() },
+                            plain_text: plain,
+                        });
+                    }
                 }
                 DocBlock::CodeBlock { lang, code, .. } => {
                     let header_label = lang
                         .as_deref()
                         .map(|l| format!("┌─ {l} "))
                         .unwrap_or_else(|| "┌─ code ".to_string());
-                    let pad = "─".repeat(max_w.saturating_sub(header_label.chars().count() + 1).min(60));
+                    let pad = "─".repeat(max_w.saturating_sub(header_label.chars().count() + 1).min(66));
                     rows.push(VisualRow {
                         line: Line::from(Span::styled(
                             format!("{header_label}{pad}"),
@@ -816,12 +845,17 @@ impl ParsedDocument {
                         .entry(cache_key)
                         .or_insert_with(|| highlight_code(code, lang.as_deref(), theme))
                         .clone();
-                    for (offset, code_line) in highlighted.into_iter().enumerate() {
-                        let plain = code_line
-                            .spans
-                            .iter()
-                            .map(|s| s.content.as_ref())
-                            .collect::<String>();
+                    let num_w = highlighted.len().max(1).to_string().len();
+                    for (offset, mut code_line) in highlighted.into_iter().enumerate() {
+                        if show_code_line_numbers {
+                            if let Some(first) = code_line.spans.first_mut() {
+                                if first.content == "│ " {
+                                    first.content =
+                                        format!("│ {:>num_w$} │ ", offset + 1).into();
+                                }
+                            }
+                        }
+                        let plain = line_plain_text(&code_line);
                         rows.push(VisualRow {
                             line: highlight_search(code_line, query_lower.as_deref(), theme),
                             source_line: src_line + offset + 1,
@@ -831,7 +865,7 @@ impl ParsedDocument {
                             plain_text: plain,
                         });
                     }
-                    let footer = "└".to_string() + &"─".repeat(max_w.saturating_sub(2).min(66));
+                    let footer = "└".to_string() + &"─".repeat(max_w.saturating_sub(2).min(72));
                     rows.push(VisualRow {
                         line: Line::from(Span::styled(
                             footer,
@@ -846,15 +880,17 @@ impl ParsedDocument {
                 }
                 DocBlock::Blockquote { callout, lines, .. } => {
                     let bar_color = callout.map(|c| c.color(theme)).unwrap_or(theme.quote);
+                    let tint_bg = callout.map(|_| theme.callout_tint(bar_color));
                     if let Some(kind) = callout {
                         let header = format!("▌ {} {}", kind.icon(), kind.label());
+                        let mut style = Style::default()
+                            .fg(bar_color)
+                            .add_modifier(Modifier::BOLD);
+                        if let Some(bg) = tint_bg {
+                            style = style.bg(bg);
+                        }
                         rows.push(VisualRow {
-                            line: Line::from(Span::styled(
-                                header.clone(),
-                                Style::default()
-                                    .fg(bar_color)
-                                    .add_modifier(Modifier::BOLD),
-                            )),
+                            line: Line::from(Span::styled(header.clone(), style)),
                             source_line: src_line,
                             block_index: block_idx,
                             kind: VisualRowKind::Normal,
@@ -863,22 +899,45 @@ impl ParsedDocument {
                         });
                     }
                     for (idx, qruns) in lines.iter().enumerate() {
-                        let (mut line, plain, links) = runs_to_line(qruns, theme, lint_color, "");
-                        line.spans
-                            .insert(0, Span::styled("▌ ", Style::default().fg(bar_color)));
+                        let qline_lints: &[(usize, usize, bool)] = lint_ranges
+                            .get(&(src_line + idx))
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
+                        let (mut line, _plain, links) = runs_to_line(qruns, theme, qline_lints, "");
+                        let mut bar_style = Style::default().fg(bar_color);
+                        if let Some(bg) = tint_bg {
+                            bar_style = bar_style.bg(bg);
+                        }
+                        line.spans.insert(0, Span::styled("▌ ", bar_style));
                         for sp in line.spans.iter_mut().skip(1) {
                             if sp.style.fg.is_none() || sp.style.fg == Some(theme.fg) {
                                 sp.style = sp.style.fg(theme.quote).add_modifier(Modifier::ITALIC);
                             }
+                            if let Some(bg) = tint_bg {
+                                if sp.style.bg.is_none() {
+                                    sp.style = sp.style.bg(bg);
+                                }
+                            }
                         }
-                        rows.push(VisualRow {
-                            line: highlight_search(line, query_lower.as_deref(), theme),
-                            source_line: src_line + idx,
-                            block_index: block_idx,
-                            kind: VisualRowKind::Normal,
-                            links,
-                            plain_text: plain,
-                        });
+                        let wrapped = wrap_styled_line(line.spans, max_w, "▌ ");
+                        for (widx, mut wline) in wrapped.into_iter().enumerate() {
+                            if let Some(bg) = tint_bg {
+                                if widx > 0 {
+                                    if let Some(first) = wline.spans.first_mut() {
+                                        first.style = first.style.fg(bar_color).bg(bg);
+                                    }
+                                }
+                            }
+                            let plain = line_plain_text(&wline);
+                            rows.push(VisualRow {
+                                line: highlight_search(wline, query_lower.as_deref(), theme),
+                                source_line: src_line + idx,
+                                block_index: block_idx,
+                                kind: VisualRowKind::Normal,
+                                links: if widx == 0 { links.clone() } else { Vec::new() },
+                                plain_text: plain,
+                            });
+                        }
                     }
                 }
                 DocBlock::Table {
@@ -1079,10 +1138,16 @@ impl ParsedDocument {
     }
 }
 
+fn line_plain_text(line: &Line<'_>) -> String {
+    line.spans.iter().map(|s| s.content.as_ref()).collect()
+}
+
+/// Split inline runs at word-level Harper diagnostic boundaries so only flagged words
+/// receive red (`lint_error`) or amber (`lint_warn`) underlines.
 fn runs_to_line(
     runs: &[StyledRun],
     theme: &Theme,
-    lint_color: Option<Color>,
+    line_lints: &[(usize, usize, bool)],
     prefix: &str,
 ) -> (Line<'static>, String, Vec<String>) {
     let mut spans = Vec::new();
@@ -1093,34 +1158,180 @@ fn runs_to_line(
         spans.push(Span::styled(prefix.to_string(), Style::default().fg(theme.fg)));
     }
 
+    let mut char_cursor = prefix.chars().count();
     for run in runs {
-        let mut style = Style::default().fg(theme.fg);
+        let mut base_style = Style::default().fg(theme.fg);
         if run.bold {
-            style = style.add_modifier(Modifier::BOLD);
+            base_style = base_style.add_modifier(Modifier::BOLD);
         }
         if run.italic {
-            style = style.add_modifier(Modifier::ITALIC);
+            base_style = base_style.add_modifier(Modifier::ITALIC);
         }
         if run.strikethrough {
-            style = style.add_modifier(Modifier::CROSSED_OUT);
+            base_style = base_style.add_modifier(Modifier::CROSSED_OUT);
         }
         if run.code {
-            style = style.fg(theme.code_fg).bg(theme.code_bg);
+            base_style = base_style.fg(theme.code_fg).bg(theme.code_bg);
         }
         if let Some(ref url) = run.link {
-            style = style.fg(theme.link).add_modifier(Modifier::UNDERLINED);
+            base_style = base_style.fg(theme.link).add_modifier(Modifier::UNDERLINED);
             if !links.contains(url) {
                 links.push(url.clone());
             }
         }
-        if let Some(lc) = lint_color {
-            style = style.underline_color(lc).add_modifier(Modifier::UNDERLINED);
-        }
+
         plain.push_str(&run.text);
-        spans.push(Span::styled(run.text.clone(), style));
+        let run_len = run.text.chars().count();
+        let run_start = char_cursor;
+        let run_end = char_cursor + run_len;
+        char_cursor = run_end;
+
+        if line_lints.is_empty() || run_len == 0 {
+            spans.push(Span::styled(run.text.clone(), base_style));
+            continue;
+        }
+
+        // Check if any diagnostic overlaps this run.
+        let has_overlap = line_lints
+            .iter()
+            .any(|&(s, e, _)| s < run_end && e > run_start);
+        if !has_overlap {
+            spans.push(Span::styled(run.text.clone(), base_style));
+            continue;
+        }
+
+        // Group contiguous characters sharing the same underline color.
+        let mut seg = String::new();
+        let mut seg_lint: Option<Color> = None;
+        let mut has_seg = false;
+        for (idx, ch) in run.text.chars().enumerate() {
+            let abs = run_start + idx;
+            let mut ch_lint: Option<Color> = None;
+            for &(s, e, is_err) in line_lints {
+                if abs >= s && abs < e {
+                    if is_err {
+                        ch_lint = Some(theme.lint_error);
+                        break;
+                    } else if ch_lint.is_none() {
+                        ch_lint = Some(theme.lint_warn);
+                    }
+                }
+            }
+            if has_seg && ch_lint != seg_lint {
+                let mut st = base_style;
+                if let Some(lc) = seg_lint {
+                    st = st.underline_color(lc).add_modifier(Modifier::UNDERLINED);
+                }
+                spans.push(Span::styled(std::mem::take(&mut seg), st));
+            }
+            seg.push(ch);
+            seg_lint = ch_lint;
+            has_seg = true;
+        }
+        if !seg.is_empty() {
+            let mut st = base_style;
+            if let Some(lc) = seg_lint {
+                st = st.underline_color(lc).add_modifier(Modifier::UNDERLINED);
+            }
+            spans.push(Span::styled(seg, st));
+        }
     }
 
     (Line::from(spans), plain, links)
+}
+
+/// Word-wrap styled spans to `max_width` columns while preserving inline styles and
+/// prepending `continuation_indent` on wrapped lines.
+fn wrap_styled_line(
+    spans: Vec<Span<'static>>,
+    max_width: usize,
+    continuation_indent: &str,
+) -> Vec<Line<'static>> {
+    let width = max_width.max(12);
+    let cont_w = continuation_indent.chars().count();
+    let total_chars: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+    if total_chars <= width {
+        return vec![Line::from(spans)];
+    }
+
+    // Tokenize into alternating word/whitespace chunks keeping original styles.
+    let mut tokens: Vec<(String, Style, bool)> = Vec::new();
+    for sp in spans {
+        let style = sp.style;
+        let mut buf = String::new();
+        let mut is_ws: Option<bool> = None;
+        for ch in sp.content.chars() {
+            let ws = ch.is_whitespace();
+            if is_ws.is_some() && is_ws != Some(ws) {
+                tokens.push((std::mem::take(&mut buf), style, is_ws.unwrap_or(false)));
+            }
+            buf.push(ch);
+            is_ws = Some(ws);
+        }
+        if !buf.is_empty() {
+            tokens.push((buf, style, is_ws.unwrap_or(false)));
+        }
+    }
+
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut cur: Vec<Span<'static>> = Vec::new();
+    let mut cur_w = 0usize;
+
+    for (tok, style, is_ws) in tokens {
+        let tok_w = tok.chars().count();
+        if cur_w > 0 && cur_w + tok_w > width {
+            // Avoid trailing whitespace at end of wrapped line.
+            if let Some(last) = cur.last() {
+                if last.content.chars().all(char::is_whitespace) {
+                    cur.pop();
+                }
+            }
+            lines.push(Line::from(std::mem::take(&mut cur)));
+            cur_w = 0;
+            if !continuation_indent.is_empty() {
+                cur.push(Span::raw(continuation_indent.to_string()));
+                cur_w = cont_w;
+            }
+            if is_ws {
+                continue;
+            }
+        }
+        // Hard-break a single token wider than the available width.
+        if cur_w == cont_w && tok_w > width.saturating_sub(cont_w) && !is_ws {
+            let avail = width.saturating_sub(cur_w).max(1);
+            let mut chunk = String::new();
+            let mut chunk_w = 0usize;
+            for ch in tok.chars() {
+                if chunk_w >= avail {
+                    cur.push(Span::styled(std::mem::take(&mut chunk), style));
+                    lines.push(Line::from(std::mem::take(&mut cur)));
+                    cur_w = 0;
+                    if !continuation_indent.is_empty() {
+                        cur.push(Span::raw(continuation_indent.to_string()));
+                        cur_w = cont_w;
+                    }
+                    chunk_w = 0;
+                }
+                chunk.push(ch);
+                chunk_w += 1;
+            }
+            if !chunk.is_empty() {
+                cur.push(Span::styled(chunk, style));
+                cur_w += chunk_w;
+            }
+        } else {
+            cur.push(Span::styled(tok, style));
+            cur_w += tok_w;
+        }
+    }
+
+    if !cur.is_empty() {
+        lines.push(Line::from(cur));
+    }
+    if lines.is_empty() {
+        lines.push(Line::from(""));
+    }
+    lines
 }
 
 fn highlight_code(code: &str, lang: Option<&str>, theme: &Theme) -> Vec<Line<'static>> {
@@ -1246,5 +1457,127 @@ fn heading_level_num(level: HeadingLevel) -> u8 {
         HeadingLevel::H4 => 4,
         HeadingLevel::H5 => 5,
         HeadingLevel::H6 => 6,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::KittyConfig;
+
+    #[test]
+    fn wrap_styled_line_preserves_words_and_indent() {
+        let spans = vec![Span::styled(
+            "• hello world from mdtui wrapping test",
+            Style::default().fg(Color::White),
+        )];
+        let wrapped = wrap_styled_line(spans, 20, "  ");
+        assert!(wrapped.len() >= 2);
+        assert!(line_plain_text(&wrapped[0]).chars().count() <= 20);
+        assert!(line_plain_text(&wrapped[1]).starts_with("  "));
+        assert!(line_plain_text(&wrapped[1]).chars().count() <= 20);
+    }
+
+    #[test]
+    fn osc66_headings_omit_literal_hashes() {
+        let doc = ParsedDocument::parse(PathBuf::from("t.md"), "# Title\n".to_string());
+        let theme = Theme::catppuccin_mocha();
+        let scales = KittyConfig::default().heading_scales;
+        let mut cache = HashMap::new();
+
+        let scaled = doc.render_visual_rows(
+            &theme,
+            &HashSet::new(),
+            &scales,
+            true,
+            false,
+            0,
+            80,
+            None,
+            &[],
+            &mut cache,
+            true,
+        );
+        assert!(scaled[0].plain_text.contains("Title"));
+        assert!(!scaled[0].plain_text.contains('#'));
+
+        let fallback = doc.render_visual_rows(
+            &theme,
+            &HashSet::new(),
+            &scales,
+            false,
+            false,
+            0,
+            80,
+            None,
+            &[],
+            &mut cache,
+            true,
+        );
+        assert!(fallback[0].plain_text.contains("# Title"));
+    }
+
+    #[test]
+    fn word_level_harper_underlines_only_flagged_word() {
+        let theme = Theme::catppuccin_mocha();
+        let runs = vec![StyledRun {
+            text: "This is a teh test".to_string(),
+            bold: false,
+            italic: false,
+            strikethrough: false,
+            code: false,
+            link: None,
+        }];
+        // Flag "teh" (cols 10..13) as a Spelling error (red).
+        let (line, _, _) = runs_to_line(&runs, &theme, &[(10, 13, true)], "");
+        assert_eq!(line.spans.len(), 3);
+        assert_eq!(line.spans[0].content, "This is a ");
+        assert!(!line.spans[0].style.add_modifier.contains(Modifier::UNDERLINED));
+        assert_eq!(line.spans[1].content, "teh");
+        assert!(line.spans[1].style.add_modifier.contains(Modifier::UNDERLINED));
+        assert_eq!(line.spans[1].style.underline_color, Some(theme.lint_error));
+        assert_eq!(line.spans[2].content, " test");
+        assert!(!line.spans[2].style.add_modifier.contains(Modifier::UNDERLINED));
+    }
+
+    #[test]
+    fn code_line_numbers_toggle() {
+        let doc = ParsedDocument::parse(
+            PathBuf::from("t.md"),
+            "```rust\nfn main() {}\nlet x = 1;\n```\n".to_string(),
+        );
+        let theme = Theme::catppuccin_mocha();
+        let scales = KittyConfig::default().heading_scales;
+        let mut cache = HashMap::new();
+
+        let with_nums = doc.render_visual_rows(
+            &theme,
+            &HashSet::new(),
+            &scales,
+            false,
+            false,
+            0,
+            80,
+            None,
+            &[],
+            &mut cache,
+            true,
+        );
+        assert!(with_nums.iter().any(|r| r.plain_text.contains("│ 1 │")));
+
+        let no_nums = doc.render_visual_rows(
+            &theme,
+            &HashSet::new(),
+            &scales,
+            false,
+            false,
+            0,
+            80,
+            None,
+            &[],
+            &mut cache,
+            false,
+        );
+        assert!(no_nums.iter().all(|r| !r.plain_text.contains("│ 1 │")));
     }
 }
