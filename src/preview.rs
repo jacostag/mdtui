@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 use std::fs;
+use std::io::Write;
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
 use ratatui::style::{Color, Modifier, Style};
@@ -10,8 +12,8 @@ use crate::config::Config;
 use crate::markdown::ParsedDocument;
 use crate::theme::Theme;
 
-/// Render a Markdown file to 24-bit ANSI text suitable for Yazi's preview pane
-/// or quick non-interactive terminal inspection.
+/// Render a Markdown file to ANSI (or plain) text suitable for Yazi's preview pane
+/// or non-interactive terminal output.
 pub fn render_preview(
     path: &Path,
     width: u16,
@@ -22,7 +24,33 @@ pub fn render_preview(
 ) -> Result<String> {
     let raw = fs::read_to_string(path)
         .with_context(|| format!("Failed to read {}", path.display()))?;
-    let doc = ParsedDocument::parse(path.to_path_buf(), raw);
+    let (rendered, _total) = render_preview_text(
+        path,
+        &raw,
+        width,
+        height,
+        scroll,
+        theme_override,
+        true,
+        config,
+    );
+    Ok(rendered)
+}
+
+/// Render Markdown text to ANSI (when `use_color` is true) or plain text.
+/// Returns `(rendered_output, total_line_count)`.
+#[allow(clippy::too_many_arguments)]
+pub fn render_preview_text(
+    source_path: &Path,
+    raw_text: &str,
+    width: u16,
+    height: usize,
+    scroll: usize,
+    theme_override: Option<&str>,
+    use_color: bool,
+    config: &Config,
+) -> (String, usize) {
+    let doc = ParsedDocument::parse(source_path.to_path_buf(), raw_text.to_string());
 
     let theme_name = theme_override.unwrap_or(&config.theme);
     let theme = Theme::by_name(theme_name).with_overrides(&config.theme_overrides);
@@ -31,19 +59,20 @@ pub fn render_preview(
         &theme,
         &HashSet::new(),
         &config.kitty.heading_scales,
-        false, // Emit clean single-height ANSI headings for embedded previewers
-        false, // Let Yazi handle image display via ya.image_show()
+        false, // Single-height headings for pipes and external pagers
+        false, // No raw Kitty image payloads in ANSI streams
         0,
         width.max(20),
         None,
         &[],
     );
 
-    let start = scroll.min(rows.len());
+    let total_lines = rows.len();
+    let start = scroll.min(total_lines);
     let end = if height == 0 {
-        rows.len()
+        total_lines
     } else {
-        start.saturating_add(height).min(rows.len())
+        start.saturating_add(height).min(total_lines)
     };
 
     let mut out = String::new();
@@ -51,9 +80,53 @@ pub fn render_preview(
         if idx > 0 {
             out.push('\n');
         }
-        push_ansi_line(&mut out, &row.line);
+        if use_color {
+            push_ansi_line(&mut out, &row.line);
+        } else {
+            push_plain_line(&mut out, &row.line);
+        }
     }
-    Ok(out)
+    (out, total_lines)
+}
+
+/// Pipe rendered text into `$PAGER` (falling back to `less -R`), or print to stdout
+/// if no external pager can be spawned.
+pub fn pipe_to_external_pager(rendered: &str) -> Result<()> {
+    let pager_cmd = std::env::var("PAGER")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "less -R".to_string());
+
+    let mut parts = pager_cmd.split_whitespace();
+    let Some(bin) = parts.next() else {
+        println!("{rendered}");
+        return Ok(());
+    };
+    let mut args: Vec<&str> = parts.collect();
+    if bin.ends_with("less") && !args.iter().any(|a| a.contains('R') || *a == "--RAW-CONTROL-CHARS") {
+        args.push("-R");
+    }
+
+    match Command::new(bin).args(&args).stdin(Stdio::piped()).spawn() {
+        Ok(mut child) => {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(rendered.as_bytes());
+                let _ = stdin.write_all(b"\n");
+            }
+            let _ = child.wait();
+            Ok(())
+        }
+        Err(_) => {
+            println!("{rendered}");
+            Ok(())
+        }
+    }
+}
+
+fn push_plain_line(out: &mut String, line: &Line<'_>) {
+    for span in &line.spans {
+        out.push_str(&span.content);
+    }
 }
 
 fn push_ansi_line(out: &mut String, line: &Line<'_>) {
