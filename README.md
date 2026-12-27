@@ -46,18 +46,18 @@ Download the latest packages from [Releases](https://github.com/jacostag/mdtui/r
 
 ### Debian / Ubuntu (`.deb`)
 ```bash
-sudo apt install ./mdtui_0.1.1_amd64.deb
+sudo apt install ./mdtui_0.1.2_amd64.deb
 ```
 
 ### Fedora (`.rpm`)
 ```bash
-sudo dnf install ./mdtui-0.1.1-1.x86_64.rpm
+sudo dnf install ./mdtui-0.1.2-1.x86_64.rpm
 ```
 
 ### Arch Linux (`.pkg.tar.zst` or `PKGBUILD`)
 ```bash
 # Prebuilt package
-sudo pacman -U ./mdtui-0.1.1-1-x86_64.pkg.tar.zst
+sudo pacman -U ./mdtui-0.1.2-1-x86_64.pkg.tar.zst
 
 # Or build locally with PKGBUILD
 cd packaging/arch && makepkg -si
@@ -65,12 +65,22 @@ cd packaging/arch && makepkg -si
 
 ### Generic tarball (`.tar.gz`)
 ```bash
-tar -xzf mdtui-v0.1.1-x86_64-unknown-linux-gnu.tar.gz
-cd mdtui-v0.1.1-x86_64-unknown-linux-gnu
+tar -xzf mdtui-v0.1.2-x86_64-unknown-linux-gnu.tar.gz
+cd mdtui-v0.1.2-x86_64-unknown-linux-gnu
 install -Dm755 mdtui ~/.local/bin/mdtui
 ```
 
 Ensure `~/.local/bin` is on your `PATH`.
+
+## Yazi Previewer Plugin (`mdtui.yazi`)
+
+Use Mdtui's renderer inside [Yazi](https://github.com/sxyazi/yazi)'s right-hand preview pane (with first-local-image preview via `ya.image_show()` and automatic fallback to Yazi's built-in `code` previewer):
+
+```bash
+ya pkg add jacostag/mdtui:mdtui.yazi
+```
+
+See [`mdtui.yazi/README.md`](mdtui.yazi/README.md) for `yazi.toml` setup and optional theme override instructions. You can also use `mdtui --preview README.md --width 80` directly in pipes or scripts.
 
 ## Build from Source
 
