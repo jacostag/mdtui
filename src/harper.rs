@@ -108,10 +108,10 @@ fn run_lint(text: &str, dialect_name: &str, dict_path: &Path) -> Vec<LintDiagnos
         for w in user_words {
             custom.append_word_str(&w, Default::default());
         }
-        Arc::new(harper_core::spell::MergedDictionary::from_dicts(vec![
-            base_dict,
-            Arc::new(custom),
-        ]))
+        let mut merged = harper_core::spell::MergedDictionary::new();
+        merged.add_dictionary(base_dict);
+        merged.add_dictionary(Arc::new(custom));
+        Arc::new(merged)
     };
 
     let parser = Markdown::default();
