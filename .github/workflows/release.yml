@@ -105,3 +105,9 @@ jobs:
           body_path: dist/RELEASE_NOTES.md
           generate_release_notes: true
           make_latest: "true"
+
+      - name: Update floating latest tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          git tag -f latest "${GITHUB_SHA}"
+          git push -f origin latest
