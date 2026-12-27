@@ -235,6 +235,61 @@ impl App {
         app
     }
 
+    /// Construct an App instance backed by in-memory Markdown text (e.g. piped stdin).
+    pub fn new_from_text(label: &str, raw_text: String, config: Config) -> Self {
+        let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let theme = Theme::by_name(&config.theme).with_overrides(&config.theme_overrides);
+        let kitty = KittyCapabilities::detect(config.kitty.text_sizing, config.kitty.images);
+        let image_picker = if kitty.images {
+            Picker::from_query_stdio().ok()
+        } else {
+            None
+        };
+        let search_engine = FffSearchEngine::new(root.clone());
+        let doc = ParsedDocument::parse(PathBuf::from(label), raw_text);
+
+        let mut app = Self {
+            config,
+            theme,
+            kitty,
+            root: root.clone(),
+            current_dir: root,
+            active_pane: Pane::Viewer,
+            sidebar_open: false,
+            outline_open: false,
+            overlay: Overlay::None,
+            tree: Vec::new(),
+            tree_selected: 0,
+            expanded_dirs: HashSet::new(),
+            doc: Some(doc),
+            visual_rows: Vec::new(),
+            scroll: 0,
+            cursor_row: 0,
+            viewport_height: 30,
+            viewport_width: 80,
+            outline_selected: 0,
+            fold_state: HashMap::new(),
+            in_file_query: None,
+            search_matches: Vec::new(),
+            match_cursor: 0,
+            history_back: Vec::new(),
+            history_forward: Vec::new(),
+            search_engine,
+            harper_enabled: false,
+            harper_loading: false,
+            diagnostics: Vec::new(),
+            harper_rx: None,
+            image_picker,
+            image_cache: HashMap::new(),
+            watcher: None,
+            pending_key: None,
+            status_message: "Pager mode (q to quit, / search, za fold)".to_string(),
+            clipboard: Clipboard::new().ok(),
+        };
+        app.rebuild_visual_rows();
+        app
+    }
+
     /// Periodic poll for async Harper results and live file watcher events.
     pub fn tick(&mut self) {
         if let Some(rx) = &self.harper_rx {
