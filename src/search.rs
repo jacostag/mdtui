@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -45,13 +47,15 @@ pub struct SearchHit {
     pub snippet: Option<String>,
 }
 
-/// Wrapper around `dmtrKovalenko/fff` (`fff-search`) tailored for Markdown files only.
+/// Wrapper around `dmtrKovalenko/fff` (`fff-search`) tailored for Markdown files only,
+/// with an in-memory content cache for fast debounced `live_grep`.
 pub struct FffSearchEngine {
     root: PathBuf,
     picker: SharedFilePicker,
     frecency: SharedFrecency,
     query_tracker: SharedQueryTracker,
     recent_history: Vec<PathBuf>,
+    content_cache: RefCell<HashMap<PathBuf, String>>,
 }
 
 impl FffSearchEngine {
@@ -88,7 +92,16 @@ impl FffSearchEngine {
             frecency,
             query_tracker,
             recent_history: Vec::new(),
+            content_cache: RefCell::new(HashMap::new()),
         }
+    }
+
+    pub fn invalidate_path(&self, path: &Path) {
+        self.content_cache.borrow_mut().remove(path);
+    }
+
+    pub fn invalidate_cache(&self) {
+        self.content_cache.borrow_mut().clear();
     }
 
     pub fn record_access(&mut self, path: &Path) {
@@ -104,6 +117,7 @@ impl FffSearchEngine {
     }
 
     pub fn rescan(&self) {
+        self.invalidate_cache();
         let _ = self.picker.trigger_full_rescan_async(&self.frecency);
     }
 
@@ -181,27 +195,23 @@ impl FffSearchEngine {
         }
 
         // Graceful fallback walk while initial scan is warming up.
-        walk_markdown_files(
-            scope_dir.unwrap_or(&self.root),
-            &self.root,
-            config,
-        )
-        .into_iter()
-        .filter(|p| {
-            let rel = relative_display(&self.root, p);
-            fuzzy_subsequence_match(query, &rel)
-        })
-        .take(150)
-        .map(|p| SearchHit {
-            display: relative_display(&self.root, &p),
-            path: p,
-            line: None,
-            snippet: None,
-        })
-        .collect()
+        walk_markdown_files(scope_dir.unwrap_or(&self.root), &self.root, config)
+            .into_iter()
+            .filter(|p| {
+                let rel = relative_display(&self.root, p);
+                fuzzy_subsequence_match(query, &rel)
+            })
+            .take(150)
+            .map(|p| SearchHit {
+                display: relative_display(&self.root, &p),
+                path: p,
+                line: None,
+                snippet: None,
+            })
+            .collect()
     }
 
-    /// Live content search (fuzzy/substring) across Markdown files in the active scope.
+    /// Live content search across Markdown files in the active scope using an in-memory cache.
     pub fn live_grep(
         &self,
         query: &str,
@@ -213,9 +223,19 @@ impl FffSearchEngine {
             return Vec::new();
         }
         let search_root = scope_dir.unwrap_or(&self.root);
+        let paths = walk_markdown_files(search_root, &self.root, config);
+        let mut cache = self.content_cache.borrow_mut();
         let mut hits = Vec::new();
-        for path in walk_markdown_files(search_root, &self.root, config) {
-            let Ok(content) = fs::read_to_string(&path) else {
+
+        for path in paths {
+            if !cache.contains_key(&path) {
+                if let Ok(content) = fs::read_to_string(&path) {
+                    cache.insert(path.clone(), content);
+                } else {
+                    continue;
+                }
+            }
+            let Some(content) = cache.get(&path) else {
                 continue;
             };
             let rel = relative_display(&self.root, &path);
@@ -280,7 +300,11 @@ fn fuzzy_subsequence_match(query: &str, haystack: &str) -> bool {
     if query.is_empty() {
         return true;
     }
-    let mut h_chars = haystack.to_ascii_lowercase().chars().collect::<Vec<_>>().into_iter();
+    let mut h_chars = haystack
+        .to_ascii_lowercase()
+        .chars()
+        .collect::<Vec<_>>()
+        .into_iter();
     for qc in query.to_ascii_lowercase().chars() {
         if !h_chars.any(|hc| hc == qc) {
             return false;
