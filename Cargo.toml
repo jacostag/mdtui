@@ -16,7 +16,7 @@ clap = { version = "4", features = ["derive"] }
 crossterm = "0.29"
 dirs = "6"
 fff-search = { git = "https://github.com/dmtrKovalenko/fff", tag = "v0.12.1", package = "fff-search" }
-harper-core = { version = "3.4.0", optional = true }
+harper-core = { version = "3.2.0", optional = true }
 ignore = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 notify = "8"
