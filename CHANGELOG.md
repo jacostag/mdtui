@@ -2,6 +2,22 @@
 
 All noticeable changes to **Mdtui** are summarized here in plain English.
 
+## v0.2.0 — 2026-12-27
+- Rounded borders across all panes and modals for a cleaner, sharper look.
+- Added horizontal reading padding and an optional centered max reading width (`max_reading_width = 96`).
+- Paragraphs, list items, and blockquotes now word-wrap cleanly with hanging indents.
+- Added a subtle vertical scrollbar on the viewer edge and scroll percentage (`42% · L12`) in the status bar.
+- Redesigned the status bar with color-coded segments (theme pill, red Harper error count, amber suggestion count, muted protocol badge) that truncate the status message first on narrow terminals.
+- Cleaner Kitty `OSC 66` headings (literal `#` hashes are hidden when scaled up; the collapse chevron stays).
+- Callout blocks (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`) now have softly tinted backgrounds, and fenced code blocks show optional line numbers (`show_code_line_numbers = true`).
+- Added mouse support: scroll wheel inside panes/modals, click files in the sidebar, click headings in the outline, and click links in the viewer.
+- Harper now underlines only the flagged word or phrase instead of the whole paragraph (red for spelling/typos, amber for grammar/style).
+- Added a visible active-line gutter marker (`▍`) so folding, opening links, and yanking target the row you expect.
+- The Outline drawer now automatically follows your scroll position.
+- Search modals (`ff`/`fg`) now show a live Markdown preview on the right on wide terminals, plus bottom-border key hints and `Ctrl+j`/`Ctrl+k`/`Ctrl+n`/`Ctrl+p` navigation.
+- In-file search (`/`) now highlights matches live as you type with a match count (`3/12`), and `Esc` restores your previous view.
+- Added a centered welcome card with quick-start shortcuts when no Markdown file is open.
+
 ## v0.1.4 — 2026-12-27
 - Harper now highlights spelling and typo errors in **red** and grammar/style suggestions in **amber** (both inline and in the diagnostics list).
 - Code blocks are cached so folding, resizing, and searching feel instant on code-heavy files.
