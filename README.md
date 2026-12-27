@@ -46,18 +46,18 @@ Download the latest packages from [Releases](https://github.com/jacostag/mdtui/r
 
 ### Debian / Ubuntu (`.deb`)
 ```bash
-sudo apt install ./mdtui_0.1.4_amd64.deb
+sudo apt install ./mdtui_0.2.0_amd64.deb
 ```
 
 ### Fedora (`.rpm`)
 ```bash
-sudo dnf install ./mdtui-0.1.4-1.x86_64.rpm
+sudo dnf install ./mdtui-0.2.0-1.x86_64.rpm
 ```
 
 ### Arch Linux (`.pkg.tar.zst` or `PKGBUILD`)
 ```bash
 # Prebuilt package
-sudo pacman -U ./mdtui-0.1.4-1-x86_64.pkg.tar.zst
+sudo pacman -U ./mdtui-0.2.0-1-x86_64.pkg.tar.zst
 
 # Or build locally with PKGBUILD
 cd packaging/arch && makepkg -si
@@ -65,8 +65,8 @@ cd packaging/arch && makepkg -si
 
 ### Generic tarball (`.tar.gz`)
 ```bash
-tar -xzf mdtui-v0.1.4-x86_64-unknown-linux-gnu.tar.gz
-cd mdtui-v0.1.4-x86_64-unknown-linux-gnu
+tar -xzf mdtui-v0.2.0-x86_64-unknown-linux-gnu.tar.gz
+cd mdtui-v0.2.0-x86_64-unknown-linux-gnu
 install -Dm755 mdtui ~/.local/bin/mdtui
 ```
 
