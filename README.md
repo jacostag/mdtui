@@ -42,11 +42,31 @@
 
 ## Install from Release (Linux x86_64)
 
-Download the latest archive from [Releases](https://github.com/jacostag/mdtui/releases/latest):
+Download the latest packages from [Releases](https://github.com/jacostag/mdtui/releases/latest) (all packages install `/usr/bin/mdtui`, `mdtui.desktop`, and icons without overriding your default Markdown viewer):
 
+### Debian / Ubuntu (`.deb`)
 ```bash
-tar -xzf mdtui-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
-cd mdtui-v0.1.0-x86_64-unknown-linux-gnu
+sudo apt install ./mdtui_0.1.1_amd64.deb
+```
+
+### Fedora (`.rpm`)
+```bash
+sudo dnf install ./mdtui-0.1.1-1.x86_64.rpm
+```
+
+### Arch Linux (`.pkg.tar.zst` or `PKGBUILD`)
+```bash
+# Prebuilt package
+sudo pacman -U ./mdtui-0.1.1-1-x86_64.pkg.tar.zst
+
+# Or build locally with PKGBUILD
+cd packaging/arch && makepkg -si
+```
+
+### Generic tarball (`.tar.gz`)
+```bash
+tar -xzf mdtui-v0.1.1-x86_64-unknown-linux-gnu.tar.gz
+cd mdtui-v0.1.1-x86_64-unknown-linux-gnu
 install -Dm755 mdtui ~/.local/bin/mdtui
 ```
 
