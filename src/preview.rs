@@ -41,6 +41,7 @@ pub fn render_preview_text(
         None,
         &[],
         &mut code_cache,
+        config.show_code_line_numbers,
     );
 
     let total_lines = rows.len();
