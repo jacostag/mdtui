@@ -9,13 +9,14 @@ mod theme;
 mod ui;
 mod watcher;
 
-use std::io;
+use std::fs;
+use std::io::{self, IsTerminal, Read};
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
-use anyhow::Result;
-use clap::Parser;
+use anyhow::{Context, Result};
+use clap::{Parser, ValueEnum};
 use crossterm::event::{self, Event, KeyEventKind};
 use crossterm::execute;
 use crossterm::terminal::{
@@ -27,21 +28,51 @@ use ratatui::backend::CrosstermBackend;
 use crate::app::{App, AppAction};
 use crate::config::Config;
 
-/// Mdtui — a fast Markdown TUI viewer & searcher built with Ratatui & fff-search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum PagingMode {
+    Auto,
+    Always,
+    Never,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum ColorMode {
+    Auto,
+    Always,
+    Never,
+}
+
+/// Mdtui — a fast Markdown TUI viewer, searcher, and pager built with Ratatui & fff-search.
 #[derive(Parser, Debug)]
 #[command(name = "mdtui", version, about)]
 struct Cli {
-    /// Directory or Markdown file to open (defaults to current directory)
+    /// Directory, Markdown file, or '-' for stdin (defaults to current directory)
     #[arg(default_value = ".")]
     path: PathBuf,
+
+    /// Open in built-in pager mode (sidebar closed, folding & search enabled)
+    #[arg(short = 'p', long)]
+    pager: bool,
+
+    /// Pipe ANSI-rendered Markdown into $PAGER (falls back to `less -R`)
+    #[arg(long)]
+    external_pager: bool,
+
+    /// Control paging behavior (auto: quit if one screen or non-TTY when in pager/stdin mode)
+    #[arg(long, value_enum)]
+    paging: Option<PagingMode>,
+
+    /// Control ANSI color output in preview/cat/external-pager modes
+    #[arg(long, value_enum, default_value_t = ColorMode::Auto)]
+    color: ColorMode,
 
     /// Render a Markdown file as 24-bit ANSI to stdout (for Yazi previewers / pipes)
     #[arg(long)]
     preview: bool,
 
-    /// Column width for --preview layout (tables, rules, code headers)
-    #[arg(long, default_value_t = 80)]
-    width: u16,
+    /// Column width for --preview / cat / external-pager layout (defaults to terminal width)
+    #[arg(long)]
+    width: Option<u16>,
 
     /// Maximum lines to output in --preview mode (0 = unlimited)
     #[arg(long, default_value_t = 0)]
@@ -51,29 +82,109 @@ struct Cli {
     #[arg(long, default_value_t = 0)]
     scroll: usize,
 
-    /// Override theme name for --preview mode (defaults to config.toml theme)
+    /// Override theme name for preview/pager mode (defaults to config.toml theme)
     #[arg(long)]
     theme: Option<String>,
 }
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let config = Config::load();
+    let mut config = Config::load();
 
+    if let Some(ref theme_name) = cli.theme {
+        config.theme = theme_name.clone();
+    }
+
+    let stdin_is_dash = cli.path.as_os_str() == "-";
+    let stdin_piped = !io::stdin().is_terminal();
+    let reading_stdin = stdin_is_dash || (stdin_piped && cli.path.as_os_str() == ".");
+    let stdout_tty = io::stdout().is_terminal();
+    let (term_w, term_h) = crossterm::terminal::size().unwrap_or((80, 24));
+    let layout_width = cli.width.unwrap_or(term_w.max(20));
+
+    // Dedicated Yazi / pipe preview mode
     if cli.preview {
-        let rendered = preview::render_preview(
-            &cli.path,
-            cli.width,
+        let use_color = resolve_color(cli.color, true);
+        let (label, raw) = read_input(&cli.path, reading_stdin)?;
+        let (rendered, _) = preview::render_preview_text(
+            &label,
+            &raw,
+            layout_width,
             cli.height,
             cli.scroll,
             cli.theme.as_deref(),
+            use_color,
             &config,
-        )?;
+        );
         println!("{rendered}");
         return Ok(());
     }
 
-    // Ensure terminal state is restored if a panic occurs.
+    // Determine whether we are acting as a bat/cat/less-style pager
+    let pager_requested = cli.pager || cli.external_pager || cli.paging.is_some() || reading_stdin;
+    if pager_requested {
+        let paging = cli.paging.unwrap_or(PagingMode::Auto);
+        let (label, raw) = read_input(&cli.path, reading_stdin)?;
+
+        let (plain_or_ansi, total_lines) = preview::render_preview_text(
+            &label,
+            &raw,
+            layout_width,
+            0,
+            cli.scroll,
+            cli.theme.as_deref(),
+            resolve_color(
+                cli.color,
+                stdout_tty || (cli.external_pager && paging != PagingMode::Never),
+            ),
+            &config,
+        );
+
+        let fits_one_screen = total_lines <= term_h.saturating_sub(1) as usize;
+        let should_print_directly = match paging {
+            PagingMode::Never => true,
+            PagingMode::Auto => !stdout_tty || fits_one_screen,
+            PagingMode::Always => false,
+        };
+
+        if should_print_directly {
+            println!("{plain_or_ansi}");
+            return Ok(());
+        }
+
+        if cli.external_pager {
+            let (ansi, _) = preview::render_preview_text(
+                &label,
+                &raw,
+                layout_width,
+                0,
+                cli.scroll,
+                cli.theme.as_deref(),
+                resolve_color(cli.color, true),
+                &config,
+            );
+            return preview::pipe_to_external_pager(&ansi);
+        }
+
+        // Fall through to built-in Mdtui viewer in focused pager mode (sidebar closed)
+        config.sidebar_open = false;
+        let orig_hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let _ = restore_terminal();
+            orig_hook(info);
+        }));
+        let mut terminal = setup_terminal()?;
+        let mut app = if reading_stdin {
+            App::new_from_text("stdin", raw, config)
+        } else {
+            App::new(cli.path, config)
+        };
+        let run_res = run_event_loop(&mut terminal, &mut app);
+        let _ = restore_terminal();
+        return run_res;
+    }
+
+    // Standard full Mdtui application
     let orig_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let _ = restore_terminal();
@@ -86,6 +197,28 @@ fn main() -> Result<()> {
     let run_res = run_event_loop(&mut terminal, &mut app);
     let _ = restore_terminal();
     run_res
+}
+
+fn resolve_color(mode: ColorMode, default_on: bool) -> bool {
+    match mode {
+        ColorMode::Always => true,
+        ColorMode::Never => false,
+        ColorMode::Auto => default_on,
+    }
+}
+
+fn read_input(path: &PathBuf, reading_stdin: bool) -> Result<(PathBuf, String)> {
+    if reading_stdin {
+        let mut buf = String::new();
+        io::stdin()
+            .read_to_string(&mut buf)
+            .context("Failed to read Markdown from stdin")?;
+        Ok((PathBuf::from("stdin.md"), buf))
+    } else {
+        let raw = fs::read_to_string(path)
+            .with_context(|| format!("Failed to read {}", path.display()))?;
+        Ok((path.clone(), raw))
+    }
 }
 
 fn setup_terminal() -> Result<Terminal<CrosstermBackend<io::Stdout>>> {
