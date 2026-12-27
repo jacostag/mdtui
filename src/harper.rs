@@ -158,7 +158,7 @@ fn run_lint(_text: &str, _dialect_name: &str, _dict_path: &Path) -> Vec<LintDiag
     Vec::new()
 }
 
-#[allow(dead_code)]
+#[cfg(feature = "harper")]
 fn load_user_words(dict_path: &Path) -> Vec<String> {
     fs::read_to_string(dict_path)
         .unwrap_or_default()
@@ -169,7 +169,7 @@ fn load_user_words(dict_path: &Path) -> Vec<String> {
         .collect()
 }
 
-#[allow(dead_code)]
+#[cfg(feature = "harper")]
 fn byte_to_line_col(text: &str, byte_idx: usize) -> (usize, usize) {
     let prefix = &text[..byte_idx.min(text.len())];
     let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
