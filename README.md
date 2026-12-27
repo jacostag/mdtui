@@ -46,18 +46,18 @@ Download the latest packages from [Releases](https://github.com/jacostag/mdtui/r
 
 ### Debian / Ubuntu (`.deb`)
 ```bash
-sudo apt install ./mdtui_0.1.2_amd64.deb
+sudo apt install ./mdtui_0.1.3_amd64.deb
 ```
 
 ### Fedora (`.rpm`)
 ```bash
-sudo dnf install ./mdtui-0.1.2-1.x86_64.rpm
+sudo dnf install ./mdtui-0.1.3-1.x86_64.rpm
 ```
 
 ### Arch Linux (`.pkg.tar.zst` or `PKGBUILD`)
 ```bash
 # Prebuilt package
-sudo pacman -U ./mdtui-0.1.2-1-x86_64.pkg.tar.zst
+sudo pacman -U ./mdtui-0.1.3-1-x86_64.pkg.tar.zst
 
 # Or build locally with PKGBUILD
 cd packaging/arch && makepkg -si
@@ -65,12 +65,24 @@ cd packaging/arch && makepkg -si
 
 ### Generic tarball (`.tar.gz`)
 ```bash
-tar -xzf mdtui-v0.1.2-x86_64-unknown-linux-gnu.tar.gz
-cd mdtui-v0.1.2-x86_64-unknown-linux-gnu
+tar -xzf mdtui-v0.1.3-x86_64-unknown-linux-gnu.tar.gz
+cd mdtui-v0.1.3-x86_64-unknown-linux-gnu
 install -Dm755 mdtui ~/.local/bin/mdtui
 ```
 
 Ensure `~/.local/bin` is on your `PATH`.
+
+## Pager Mode (`bat` / `cat` / `less` style)
+
+```bash
+mdtui -p README.md                 # Built-in pager (sidebar closed, folding & search active; auto-prints if 1 screen)
+mdtui --paging=always -p README.md # Always open the interactive pager even for short files
+mdtui --external-pager README.md   # Pipe 24-bit ANSI into $PAGER (falls back to `less -R`)
+mdtui --paging=never README.md     # Print rendered Markdown straight to stdout (like cat/bat)
+cat README.md | mdtui              # Read Markdown from stdin automatically
+mdtui - < README.md                # Explicit stdin marker
+mdtui --color=never README.md --paging=never  # Plain text without ANSI codes
+```
 
 ## Yazi Previewer Plugin (`mdtui.yazi`)
 
