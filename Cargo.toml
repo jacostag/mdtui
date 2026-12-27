@@ -1,6 +1,6 @@
 [package]
 name = "mdtui"
-version = "0.1.4"
+version = "0.2.0"
 edition = "2024"
 description = "A fast Ratatui Markdown viewer & searcher with fff-search, Kitty graphics & OSC 66 text sizing, folding, themes, and Harper grammar checking"
 license = "GPL-3.0-or-later"
