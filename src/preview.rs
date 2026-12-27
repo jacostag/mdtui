@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -29,6 +29,7 @@ pub fn render_preview_text(
     let theme_name = theme_override.unwrap_or(&config.theme);
     let theme = Theme::by_name(theme_name).with_overrides(&config.theme_overrides);
 
+    let mut code_cache = HashMap::new();
     let rows = doc.render_visual_rows(
         &theme,
         &HashSet::new(),
@@ -39,6 +40,7 @@ pub fn render_preview_text(
         width.max(20),
         None,
         &[],
+        &mut code_cache,
     );
 
     let total_lines = rows.len();
