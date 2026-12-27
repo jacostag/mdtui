@@ -15,10 +15,12 @@ use crate::theme::Theme;
 /// to be flushed immediately after `terminal.draw()` completes.
 pub fn render(frame: &mut Frame<'_>, app: &mut App) -> Vec<Osc66Overlay> {
     let area = frame.area();
-    let theme = app.theme.clone();
 
     // Base background
-    frame.render_widget(Block::default().style(Style::default().bg(theme.bg)), area);
+    frame.render_widget(
+        Block::default().style(Style::default().bg(app.theme.bg)),
+        area,
+    );
 
     let root_chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -492,10 +494,17 @@ fn render_overlay(frame: &mut Frame<'_>, area: Rect, app: &App) {
                             .first()
                             .map(|s| format!(" → \"{s}\""))
                             .unwrap_or_default();
+                        let badge_color = if d.is_error {
+                            theme.lint_error
+                        } else {
+                            theme.lint_warn
+                        };
                         ListItem::new(Line::from(vec![
                             Span::styled(
                                 format!("L{}:{} [{}] ", d.line, d.col, d.kind),
-                                Style::default().fg(theme.lint_warn),
+                                Style::default()
+                                    .fg(badge_color)
+                                    .add_modifier(Modifier::BOLD),
                             ),
                             Span::styled(d.message.clone(), Style::default().fg(theme.fg)),
                             Span::styled(fix, Style::default().fg(theme.task_done)),
