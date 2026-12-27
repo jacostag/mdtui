@@ -1,0 +1,40 @@
+# Maintainer: jacostag <jacostag@users.noreply.github.com>
+pkgname=mdtui
+pkgver=0.1.1
+pkgrel=1
+pkgdesc='Fast terminal Markdown viewer & searcher built with Ratatui, fff-search, Kitty OSC 66/graphics, folding, and Harper'
+arch=('x86_64')
+url='https://github.com/jacostag/mdtui'
+license=('GPL-3.0-or-later')
+depends=('glibc' 'gcc-libs')
+makedepends=('cargo' 'cmake' 'pkgconf' 'openssl')
+optdepends=(
+  'xdg-utils: set mdtui as default Markdown viewer'
+  'kitty: native OSC 66 text sizing and graphics protocol support'
+)
+source=("${pkgname}-${pkgver}.tar.gz::https://github.com/jacostag/mdtui/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "${pkgname}-${pkgver}"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "${pkgname}-${pkgver}"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --release --frozen || cargo build --release
+}
+
+package() {
+  cd "${pkgname}-${pkgver}"
+  install -Dm755 "target/release/${pkgname}" "${pkgdir}/usr/bin/${pkgname}"
+  install -Dm644 "packaging/mdtui.desktop" "${pkgdir}/usr/share/applications/mdtui.desktop"
+  install -Dm644 "assets/icons/mdtui-256.png" "${pkgdir}/usr/share/icons/hicolor/256x256/apps/mdtui.png"
+  install -Dm644 "assets/icons/mdtui-64.png" "${pkgdir}/usr/share/icons/hicolor/64x64/apps/mdtui.png"
+  install -Dm644 "README.md" "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+  install -Dm644 "config.example.toml" "${pkgdir}/usr/share/doc/${pkgname}/config.example.toml"
+  install -Dm644 "LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}
