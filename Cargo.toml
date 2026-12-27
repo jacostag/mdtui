@@ -26,4 +26,3 @@ ratatui-image = { version = "13.0.0-rc.4", default-features = false, features = 
 serde = { version = "1", features = ["derive"] }
 syntect = { version = "5", default-features = false, features = ["default-fancy"] }
 toml = "1.2"
-unicode-width = "0.2"
