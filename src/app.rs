@@ -103,7 +103,6 @@ pub struct App {
     pub doc: Option<ParsedDocument>,
     pub visual_rows: Vec<VisualRow>,
     pub scroll: usize,
-    pub cursor_row: usize,
     pub viewport_height: usize,
     pub viewport_width: u16,
     pub outline_selected: usize,
@@ -193,7 +192,6 @@ impl App {
             doc: None,
             visual_rows: Vec::new(),
             scroll: 0,
-            cursor_row: 0,
             viewport_height: 30,
             viewport_width: 80,
             outline_selected: 0,
@@ -264,7 +262,6 @@ impl App {
             doc: Some(doc),
             visual_rows: Vec::new(),
             scroll: 0,
-            cursor_row: 0,
             viewport_height: 30,
             viewport_width: 80,
             outline_selected: 0,
@@ -405,7 +402,6 @@ impl App {
             match (prefix, key.code) {
                 ('g', KeyCode::Char('g')) => {
                     self.scroll = 0;
-                    self.cursor_row = 0;
                     return AppAction::None;
                 }
                 ('g', KeyCode::Char('o')) => {
@@ -849,7 +845,6 @@ impl App {
         self.search_engine.record_access(path);
         self.doc = Some(parsed);
         self.scroll = 0;
-        self.cursor_row = 0;
         self.outline_selected = 0;
         self.diagnostics.clear();
         self.rebuild_visual_rows();
@@ -1103,13 +1098,11 @@ impl App {
         let max_scroll = self.visual_rows.len().saturating_sub(1) as isize;
         let next = (self.scroll as isize + delta).clamp(0, max_scroll) as usize;
         self.scroll = next;
-        self.cursor_row = next;
     }
 
     fn scroll_to_bottom(&mut self) {
         let end = self.visual_rows.len().saturating_sub(self.viewport_height.max(1));
         self.scroll = end;
-        self.cursor_row = self.visual_rows.len().saturating_sub(1);
     }
 
     fn scroll_to_source_line(&mut self, line: usize) {
@@ -1119,7 +1112,6 @@ impl App {
             .position(|r| r.source_line >= line)
         {
             self.scroll = pos;
-            self.cursor_row = pos;
         }
     }
 
@@ -1162,7 +1154,6 @@ impl App {
         }
         let target = self.search_matches[self.match_cursor];
         self.scroll = target;
-        self.cursor_row = target;
         self.status_message = format!(
             "Match {}/{}",
             self.match_cursor + 1,
