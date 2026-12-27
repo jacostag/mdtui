@@ -1,0 +1,109 @@
+use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Line;
+
+use crate::config::Config;
+use crate::markdown::ParsedDocument;
+use crate::theme::Theme;
+
+/// Render a Markdown file to 24-bit ANSI text suitable for Yazi's preview pane
+/// or quick non-interactive terminal inspection.
+pub fn render_preview(
+    path: &Path,
+    width: u16,
+    height: usize,
+    scroll: usize,
+    theme_override: Option<&str>,
+    config: &Config,
+) -> Result<String> {
+    let raw = fs::read_to_string(path)
+        .with_context(|| format!("Failed to read {}", path.display()))?;
+    let doc = ParsedDocument::parse(path.to_path_buf(), raw);
+
+    let theme_name = theme_override.unwrap_or(&config.theme);
+    let theme = Theme::by_name(theme_name).with_overrides(&config.theme_overrides);
+
+    let rows = doc.render_visual_rows(
+        &theme,
+        &HashSet::new(),
+        &config.kitty.heading_scales,
+        false, // Emit clean single-height ANSI headings for embedded previewers
+        false, // Let Yazi handle image display via ya.image_show()
+        0,
+        width.max(20),
+        None,
+        &[],
+    );
+
+    let start = scroll.min(rows.len());
+    let end = if height == 0 {
+        rows.len()
+    } else {
+        start.saturating_add(height).min(rows.len())
+    };
+
+    let mut out = String::new();
+    for (idx, row) in rows[start..end].iter().enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        push_ansi_line(&mut out, &row.line);
+    }
+    Ok(out)
+}
+
+fn push_ansi_line(out: &mut String, line: &Line<'_>) {
+    for span in &line.spans {
+        let code = style_to_sgr(span.style);
+        if code.is_empty() {
+            out.push_str(&span.content);
+        } else {
+            out.push_str(&code);
+            out.push_str(&span.content);
+            out.push_str("\x1b[0m");
+        }
+    }
+}
+
+fn style_to_sgr(style: Style) -> String {
+    let mut codes: Vec<String> = Vec::new();
+    if style.add_modifier.contains(Modifier::BOLD) {
+        codes.push("1".to_string());
+    }
+    if style.add_modifier.contains(Modifier::DIM) {
+        codes.push("2".to_string());
+    }
+    if style.add_modifier.contains(Modifier::ITALIC) {
+        codes.push("3".to_string());
+    }
+    if style.add_modifier.contains(Modifier::UNDERLINED) {
+        codes.push("4".to_string());
+    }
+    if style.add_modifier.contains(Modifier::CROSSED_OUT) {
+        codes.push("9".to_string());
+    }
+    if let Some(fg) = style.fg {
+        push_color_code(&mut codes, fg, false);
+    }
+    if let Some(bg) = style.bg {
+        push_color_code(&mut codes, bg, true);
+    }
+    if codes.is_empty() {
+        String::new()
+    } else {
+        format!("\x1b[{}m", codes.join(";"))
+    }
+}
+
+fn push_color_code(codes: &mut Vec<String>, color: Color, is_bg: bool) {
+    let base = if is_bg { 48 } else { 38 };
+    match color {
+        Color::Rgb(r, g, b) => codes.push(format!("{base};2;{r};{g};{b}")),
+        Color::Indexed(i) => codes.push(format!("{base};5;{i}")),
+        _ => {}
+    }
+}
