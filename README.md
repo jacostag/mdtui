@@ -74,14 +74,45 @@ Ensure `~/.local/bin` is on your `PATH`.
 
 ## Pager Mode (`bat` / `cat` / `less` style)
 
+Mdtui can act as a drop-in Markdown pager, `cat`-style printer, or pipe into your existing `$PAGER` (`less -R`).
+
+### Built-in TUI Pager
+Opens with the file explorer sidebar closed while keeping folding, in-file search (`/`), themes, and Kitty OSC 66/images active. By default (`--paging=auto`), files that fit on a single screen print straight to stdout and exit (like `less -RF`).
+
 ```bash
-mdtui -p README.md                 # Built-in pager (sidebar closed, folding & search active; auto-prints if 1 screen)
-mdtui --paging=always -p README.md # Always open the interactive pager even for short files
-mdtui --external-pager README.md   # Pipe 24-bit ANSI into $PAGER (falls back to `less -R`)
-mdtui --paging=never README.md     # Print rendered Markdown straight to stdout (like cat/bat)
-cat README.md | mdtui              # Read Markdown from stdin automatically
-mdtui - < README.md                # Explicit stdin marker
-mdtui --color=never README.md --paging=never  # Plain text without ANSI codes
+mdtui -p README.md                 # Built-in pager (auto-prints if output fits on 1 screen)
+mdtui --paging=always -p README.md # Always open the interactive pager, even for short files
+mdtui -p --theme tokyo-night NOTES.md
+```
+
+### External Pager (`$PAGER` / `less -R`)
+Renders 24-bit ANSI Markdown and pipes it to `$PAGER` (falling back to `less -R`):
+
+```bash
+mdtui --external-pager README.md
+PAGER="less -R -N" mdtui --external-pager docs/guide.md
+```
+
+### `cat`-Style Output & Pipes
+```bash
+mdtui --paging=never README.md                # Print rendered Markdown straight to stdout
+mdtui --paging=never --width 100 README.md    # Override wrap/table width
+mdtui --paging=never --color=never README.md  # Plain text without ANSI escape codes
+mdtui --paging=never --color=always README.md | head -n 40
+```
+
+### Reading from `stdin`
+```bash
+cat README.md | mdtui                         # Auto-detects piped stdin
+curl -s https://example.com/doc.md | mdtui -p # Explicit pager on piped input
+mdtui - < README.md                           # Explicit '-' stdin marker
+```
+
+### Handy Shell Aliases
+```bash
+alias mdcat='mdtui --paging=never'
+alias mdless='mdtui --external-pager'
+alias mdp='mdtui -p'
 ```
 
 ## Yazi Previewer Plugin (`mdtui.yazi`)
