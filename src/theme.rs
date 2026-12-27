@@ -117,6 +117,19 @@ impl Theme {
         }
     }
 
+    /// Blend a callout accent color softly into the theme background for tinted alert boxes.
+    pub fn callout_tint(&self, accent: Color) -> Color {
+        let (Color::Rgb(ar, ag, ab), Color::Rgb(br, bg, bb)) = (accent, self.bg) else {
+            return self.bg_alt;
+        };
+        let alpha = if self.is_light { 0.10 } else { 0.14 };
+        let inv = 1.0 - alpha;
+        let r = (ar as f32 * alpha + br as f32 * inv).round().clamp(0.0, 255.0) as u8;
+        let g = (ag as f32 * alpha + bg as f32 * inv).round().clamp(0.0, 255.0) as u8;
+        let b = (ab as f32 * alpha + bb as f32 * inv).round().clamp(0.0, 255.0) as u8;
+        Color::Rgb(r, g, b)
+    }
+
     pub fn catppuccin_mocha() -> Self {
         Self {
             name: "catppuccin-mocha",
@@ -553,4 +566,36 @@ pub fn parse_hex(input: &str) -> Option<Color> {
     }
     let val = u32::from_str_radix(trimmed, 16).ok()?;
     Some(rgb(val))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn callout_tint_blends_dark_and_light() {
+        let dark = Theme::catppuccin_mocha();
+        let tint_dark = dark.callout_tint(dark.note);
+        match (tint_dark, dark.bg, dark.note) {
+            (Color::Rgb(tr, tg, tb), Color::Rgb(br, bg, bb), Color::Rgb(ar, ag, ab)) => {
+                // Blended channel should lie between bg and accent (or equal when equal).
+                assert!(tr >= br.min(ar) && tr <= br.max(ar));
+                assert!(tg >= bg.min(ag) && tg <= bg.max(ag));
+                assert!(tb >= bb.min(ab) && tb <= bb.max(ab));
+                assert_ne!(tint_dark, dark.bg);
+            }
+            _ => panic!("expected RGB colors"),
+        }
+
+        let light = Theme::catppuccin_latte();
+        let tint_light = light.callout_tint(light.warning);
+        assert!(matches!(tint_light, Color::Rgb(_, _, _)));
+        assert_ne!(tint_light, light.bg);
+    }
+
+    #[test]
+    fn callout_tint_non_rgb_falls_back() {
+        let dark = Theme::catppuccin_mocha();
+        assert_eq!(dark.callout_tint(Color::Blue), dark.bg_alt);
+    }
 }
