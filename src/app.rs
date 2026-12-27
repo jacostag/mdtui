@@ -852,8 +852,7 @@ impl App {
                 }
             }
             Overlay::InFileSearch { query, .. } => {
-                let mut changed = false;
-                match key.code {
+                let live_q = match key.code {
                     KeyCode::Enter => {
                         let q = query.trim().to_string();
                         self.in_file_query = if q.is_empty() { None } else { Some(q) };
@@ -862,19 +861,19 @@ impl App {
                         if !self.search_matches.is_empty() {
                             self.jump_search_match(true);
                         }
+                        None
                     }
                     KeyCode::Backspace => {
                         query.pop();
-                        changed = true;
+                        Some(query.trim().to_string())
                     }
                     KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                         query.push(c);
-                        changed = true;
+                        Some(query.trim().to_string())
                     }
-                    _ => {}
-                }
-                if changed {
-                    let q = query.trim().to_string();
+                    _ => None,
+                };
+                if let Some(q) = live_q {
                     self.in_file_query = if q.is_empty() { None } else { Some(q) };
                     self.rebuild_visual_rows();
                     if let Some(&first) = self.search_matches.first() {
