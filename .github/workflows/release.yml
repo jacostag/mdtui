@@ -1,0 +1,70 @@
+name: Release Linux x86_64
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux-x86_64:
+    name: Build & Release (x86_64-unknown-linux-gnu)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install system build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            cmake \
+            pkg-config \
+            libssl-dev \
+            libx11-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev
+
+      - name: Build release binary (default features incl. Harper)
+        run: cargo build --release --locked --target x86_64-unknown-linux-gnu || cargo build --release --target x86_64-unknown-linux-gnu
+
+      - name: Package release archive
+        id: package
+        run: |
+          VERSION="${GITHUB_REF_NAME:-v0.1.0}"
+          PKG_NAME="mdtui-${VERSION}-x86_64-unknown-linux-gnu"
+          mkdir -p "dist/${PKG_NAME}/packaging" "dist/${PKG_NAME}/scripts" "dist/${PKG_NAME}/assets/icons"
+          cp "target/x86_64-unknown-linux-gnu/release/mdtui" "dist/${PKG_NAME}/"
+          cp README.md LICENSE config.example.toml "dist/${PKG_NAME}/"
+          cp packaging/mdtui.desktop "dist/${PKG_NAME}/packaging/"
+          cp scripts/set-default-md.sh "dist/${PKG_NAME}/scripts/"
+          chmod +x "dist/${PKG_NAME}/scripts/set-default-md.sh"
+          cp assets/icons/mdtui-256.png assets/icons/mdtui-64.png "dist/${PKG_NAME}/assets/icons/"
+          tar -C dist -czf "dist/${PKG_NAME}.tar.gz" "${PKG_NAME}"
+          (cd dist && sha256sum "${PKG_NAME}.tar.gz" > "${PKG_NAME}.tar.gz.sha256")
+          echo "archive=dist/${PKG_NAME}.tar.gz" >> "${GITHUB_OUTPUT}"
+          echo "checksum=dist/${PKG_NAME}.tar.gz.sha256" >> "${GITHUB_OUTPUT}"
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ steps.package.outputs.archive }}
+            ${{ steps.package.outputs.checksum }}
+          generate_release_notes: true
+          make_latest: "true"
