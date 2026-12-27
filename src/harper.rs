@@ -18,6 +18,8 @@ pub struct LintDiagnostic {
     pub original_text: String,
     pub message: String,
     pub kind: String,
+    /// True for Spelling/Typo errors (rendered in red), false for grammar/style suggestions (amber).
+    pub is_error: bool,
     pub suggestions: Vec<String>,
 }
 
@@ -139,6 +141,10 @@ fn run_lint(text: &str, dialect_name: &str, dict_path: &Path) -> Vec<LintDiagnos
                 .map(|s| s.to_string())
                 .collect();
 
+            let is_error = matches!(
+                lint.lint_kind,
+                harper_core::linting::LintKind::Spelling | harper_core::linting::LintKind::Typo
+            );
             LintDiagnostic {
                 line,
                 col,
@@ -147,6 +153,7 @@ fn run_lint(text: &str, dialect_name: &str, dict_path: &Path) -> Vec<LintDiagnos
                 original_text,
                 message: lint.message,
                 kind: format!("{:?}", lint.lint_kind),
+                is_error,
                 suggestions,
             }
         })
