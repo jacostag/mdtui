@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-linux-x86_64:
-    name: Build & Release (x86_64-unknown-linux-gnu)
+    name: Build & Package (x86_64-unknown-linux-gnu)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -40,14 +40,24 @@ jobs:
             libxcb-xfixes0-dev
 
       - name: Build release binary (default features incl. Harper)
-        run: cargo build --release --locked --target x86_64-unknown-linux-gnu || cargo build --release --target x86_64-unknown-linux-gnu
+        run: cargo build --release --target x86_64-unknown-linux-gnu
 
-      - name: Package release archive
-        id: package
+      - name: Install nfpm
+        env:
+          NFPM_VERSION: "2.49.2"
         run: |
-          VERSION="${GITHUB_REF_NAME:-v0.1.0}"
-          PKG_NAME="mdtui-${VERSION}-x86_64-unknown-linux-gnu"
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz" | tar -xz -C /tmp nfpm
+          sudo install -m755 /tmp/nfpm /usr/local/bin/nfpm
+          nfpm --version
+
+      - name: Package tar.gz, deb, rpm, and Arch pkg.tar.zst
+        run: |
+          RAW_REF="${GITHUB_REF_NAME:-v0.1.1}"
+          VERSION="${RAW_REF#v}"
+          PKG_NAME="mdtui-${RAW_REF}-x86_64-unknown-linux-gnu"
           mkdir -p "dist/${PKG_NAME}/packaging" "dist/${PKG_NAME}/scripts" "dist/${PKG_NAME}/assets/icons"
+
+          # Tarball archive
           cp "target/x86_64-unknown-linux-gnu/release/mdtui" "dist/${PKG_NAME}/"
           cp README.md LICENSE config.example.toml "dist/${PKG_NAME}/"
           cp packaging/mdtui.desktop "dist/${PKG_NAME}/packaging/"
@@ -55,16 +65,31 @@ jobs:
           chmod +x "dist/${PKG_NAME}/scripts/set-default-md.sh"
           cp assets/icons/mdtui-256.png assets/icons/mdtui-64.png "dist/${PKG_NAME}/assets/icons/"
           tar -C dist -czf "dist/${PKG_NAME}.tar.gz" "${PKG_NAME}"
-          (cd dist && sha256sum "${PKG_NAME}.tar.gz" > "${PKG_NAME}.tar.gz.sha256")
-          echo "archive=dist/${PKG_NAME}.tar.gz" >> "${GITHUB_OUTPUT}"
-          echo "checksum=dist/${PKG_NAME}.tar.gz.sha256" >> "${GITHUB_OUTPUT}"
+
+          # Distro packages via nfpm
+          export VERSION
+          nfpm package -f packaging/nfpm.yaml -p deb -t "dist/mdtui_${VERSION}_amd64.deb"
+          nfpm package -f packaging/nfpm.yaml -p rpm -t "dist/mdtui-${VERSION}-1.x86_64.rpm"
+          nfpm package -f packaging/nfpm.yaml -p archlinux -t "dist/mdtui-${VERSION}-1-x86_64.pkg.tar.zst"
+
+          # Checksums for all artifacts
+          (cd dist && sha256sum \
+            "${PKG_NAME}.tar.gz" \
+            "mdtui_${VERSION}_amd64.deb" \
+            "mdtui-${VERSION}-1.x86_64.rpm" \
+            "mdtui-${VERSION}-1-x86_64.pkg.tar.zst" \
+            > SHA256SUMS.txt)
+          ls -lh dist/
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            ${{ steps.package.outputs.archive }}
-            ${{ steps.package.outputs.checksum }}
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
+            dist/*.pkg.tar.zst
+            dist/SHA256SUMS.txt
           generate_release_notes: true
           make_latest: "true"
