@@ -91,12 +91,6 @@ pub fn flush_osc66_overlays(overlays: &[Osc66Overlay]) -> io::Result<()> {
     out.flush()
 }
 
-/// Format an OSC 8 hyperlink sequence for compatible terminals.
-#[allow(dead_code)]
-pub fn format_osc8_link(url: &str, label: &str) -> String {
-    format!("\x1b]8;;{url}\x1b\\{label}\x1b]8;;\x1b\\")
-}
-
 fn format_osc66_meta(scale: HeadingScale) -> String {
     let s = scale.scale.clamp(1, 7);
     if scale.num > 0 && scale.den > 0 && scale.num <= 15 && scale.den <= 15 {
