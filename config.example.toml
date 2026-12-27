@@ -1,0 +1,36 @@
+theme = "catppuccin-mocha"
+markdown_extensions = ["md", "markdown", "mdx", "mkd"]
+show_dotfiles = false
+sidebar_open = true
+sidebar_width = 30
+outline_width = 28
+
+[theme_overrides]
+# h1 = "#f38ba8"
+# accent = "#89b4fa"
+
+[kitty]
+# "auto" | "on" | "off"
+text_sizing = "auto"
+images = "auto"
+max_image_height_percent = 45
+
+# H1..H6 OSC 66 scale parameters: scale (1..7), optional fractional num/den (0..15)
+heading_scales = [
+  { scale = 3, num = 0, den = 0 },
+  { scale = 2, num = 0, den = 0 },
+  { scale = 2, num = 3, den = 4 },
+  { scale = 1, num = 0, den = 0 },
+  { scale = 1, num = 0, den = 0 },
+  { scale = 1, num = 0, den = 0 },
+]
+
+[editor]
+# Falls back to $EDITOR, then $VISUAL, then nvim/vim/nano
+# markdown_editor = "nvim"
+# args_template = ["+{line}", "{file}"]
+
+[harper]
+# "American" | "British" | "Canadian" | "Australian"
+dialect = "American"
+# user_dictionary = "~/.config/mdtui/dictionary.txt"
