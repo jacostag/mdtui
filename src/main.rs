@@ -3,6 +3,7 @@ mod config;
 mod harper;
 mod kitty;
 mod markdown;
+mod preview;
 mod search;
 mod theme;
 mod ui;
@@ -33,11 +34,44 @@ struct Cli {
     /// Directory or Markdown file to open (defaults to current directory)
     #[arg(default_value = ".")]
     path: PathBuf,
+
+    /// Render a Markdown file as 24-bit ANSI to stdout (for Yazi previewers / pipes)
+    #[arg(long)]
+    preview: bool,
+
+    /// Column width for --preview layout (tables, rules, code headers)
+    #[arg(long, default_value_t = 80)]
+    width: u16,
+
+    /// Maximum lines to output in --preview mode (0 = unlimited)
+    #[arg(long, default_value_t = 0)]
+    height: usize,
+
+    /// Number of rendered lines to skip in --preview mode
+    #[arg(long, default_value_t = 0)]
+    scroll: usize,
+
+    /// Override theme name for --preview mode (defaults to config.toml theme)
+    #[arg(long)]
+    theme: Option<String>,
 }
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let config = Config::load();
+
+    if cli.preview {
+        let rendered = preview::render_preview(
+            &cli.path,
+            cli.width,
+            cli.height,
+            cli.scroll,
+            cli.theme.as_deref(),
+            &config,
+        )?;
+        println!("{rendered}");
+        return Ok(());
+    }
 
     // Ensure terminal state is restored if a panic occurs.
     let orig_hook = std::panic::take_hook();
