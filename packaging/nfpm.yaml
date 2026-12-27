@@ -1,0 +1,66 @@
+name: "mdtui"
+arch: "amd64"
+platform: "linux"
+version: "${VERSION}"
+section: "utils"
+priority: "optional"
+maintainer: "jacostag <jacostag@users.noreply.github.com>"
+description: |
+  Fast terminal Markdown viewer & searcher built in Rust with Ratatui,
+  fff-search, Kitty graphics & OSC 66 text sizing, folding, themes,
+  and offline Harper grammar & spell checking.
+homepage: "https://github.com/jacostag/mdtui"
+license: "GPL-3.0-or-later"
+
+contents:
+  - src: ./target/x86_64-unknown-linux-gnu/release/mdtui
+    dst: /usr/bin/mdtui
+    file_info:
+      mode: 0755
+
+  - src: ./packaging/mdtui.desktop
+    dst: /usr/share/applications/mdtui.desktop
+    file_info:
+      mode: 0644
+
+  - src: ./assets/icons/mdtui-256.png
+    dst: /usr/share/icons/hicolor/256x256/apps/mdtui.png
+    file_info:
+      mode: 0644
+
+  - src: ./assets/icons/mdtui-64.png
+    dst: /usr/share/icons/hicolor/64x64/apps/mdtui.png
+    file_info:
+      mode: 0644
+
+  - src: ./README.md
+    dst: /usr/share/doc/mdtui/README.md
+    file_info:
+      mode: 0644
+
+  - src: ./config.example.toml
+    dst: /usr/share/doc/mdtui/config.example.toml
+    file_info:
+      mode: 0644
+
+  - src: ./LICENSE
+    dst: /usr/share/licenses/mdtui/LICENSE
+    file_info:
+      mode: 0644
+
+overrides:
+  deb:
+    recommends:
+      - xdg-utils
+    depends:
+      - libc6
+  rpm:
+    recommends:
+      - xdg-utils
+  archlinux:
+    depends:
+      - glibc
+      - gcc-libs
+    optdepends:
+      - "xdg-utils: set mdtui as default Markdown viewer"
+      - "kitty: native OSC 66 text sizing and graphics protocol support"
