@@ -61,6 +61,6 @@ overrides:
     depends:
       - glibc
       - gcc-libs
-    optdepends:
+    suggests:
       - "xdg-utils: set mdtui as default Markdown viewer"
       - "kitty: native OSC 66 text sizing and graphics protocol support"
