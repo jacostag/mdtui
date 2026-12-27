@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -306,7 +305,7 @@ impl ParsedDocument {
             full[..abs].bytes().filter(|&b| b == b'\n').count() + 1
         };
 
-        for (event, range): (Event<'_>, Range<usize>) in parser {
+        for (event, range) in parser {
             let src_line = line_of(range.start, body_offset, &raw_text);
 
             // Handle image alt-text capture
