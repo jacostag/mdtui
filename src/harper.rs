@@ -1,0 +1,184 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
+
+use anyhow::Result;
+
+/// A single grammar or spelling issue reported by Harper.
+#[derive(Debug, Clone)]
+pub struct LintDiagnostic {
+    /// 1-indexed line number in the Markdown file.
+    pub line: usize,
+    /// 1-indexed column number in the Markdown file.
+    pub col: usize,
+    /// Byte span start in the original UTF-8 file text.
+    pub byte_start: usize,
+    /// Byte span end in the original UTF-8 file text.
+    pub byte_end: usize,
+    pub original_text: String,
+    pub message: String,
+    pub kind: String,
+    pub suggestions: Vec<String>,
+}
+
+/// Result delivered asynchronously by the Harper background worker.
+#[derive(Debug, Clone)]
+pub struct LintResult {
+    pub file: PathBuf,
+    pub diagnostics: Vec<LintDiagnostic>,
+}
+
+/// Whether this binary was compiled with the `harper` feature enabled.
+pub fn is_available() -> bool {
+    cfg!(feature = "harper")
+}
+
+/// Spawn an asynchronous Harper lint job for `file` with contents `text`.
+pub fn lint_async(
+    file: PathBuf,
+    text: String,
+    dialect_name: String,
+    dict_path: PathBuf,
+) -> Receiver<LintResult> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let diagnostics = run_lint(&text, &dialect_name, &dict_path);
+        let _ = tx.send(LintResult { file, diagnostics });
+    });
+    rx
+}
+
+/// Apply a quick-fix replacement directly to the Markdown file on disk.
+pub fn apply_quick_fix(file: &Path, diag: &LintDiagnostic, replacement: &str) -> Result<String> {
+    let raw = fs::read_to_string(file)?;
+    if diag.byte_end > raw.len() || diag.byte_start > diag.byte_end {
+        return Ok(raw);
+    }
+    let mut updated = String::with_capacity(raw.len() + replacement.len());
+    updated.push_str(&raw[..diag.byte_start]);
+    updated.push_str(replacement);
+    updated.push_str(&raw[diag.byte_end..]);
+    fs::write(file, &updated)?;
+    Ok(updated)
+}
+
+/// Append a word to the persistent user dictionary file so Harper ignores it in future checks.
+pub fn add_to_user_dictionary(dict_path: &Path, word: &str) -> Result<()> {
+    let word = word.trim();
+    if word.is_empty() {
+        return Ok(());
+    }
+    if let Some(parent) = dict_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut existing = fs::read_to_string(dict_path).unwrap_or_default();
+    if existing.lines().any(|l| l.trim() == word) {
+        return Ok(());
+    }
+    if !existing.is_empty() && !existing.ends_with('\n') {
+        existing.push('\n');
+    }
+    existing.push_str(word);
+    existing.push('\n');
+    fs::write(dict_path, existing)?;
+    Ok(())
+}
+
+#[cfg(feature = "harper")]
+fn run_lint(text: &str, dialect_name: &str, dict_path: &Path) -> Vec<LintDiagnostic> {
+    use harper_core::linting::{LintGroup, Linter};
+    use harper_core::parsers::Markdown;
+    use harper_core::spell::{FstDictionary, MutableDictionary};
+    use harper_core::{Dialect, Document};
+    use std::sync::Arc;
+
+    let dialect = match dialect_name.to_ascii_lowercase().as_str() {
+        "british" => Dialect::British,
+        "canadian" => Dialect::Canadian,
+        "australian" => Dialect::Australian,
+        _ => Dialect::American,
+    };
+
+    let base_dict = FstDictionary::curated();
+    let user_words = load_user_words(dict_path);
+    let dict: Arc<dyn harper_core::spell::Dictionary> = if user_words.is_empty() {
+        base_dict
+    } else {
+        let mut custom = MutableDictionary::new();
+        for w in user_words {
+            custom.append_word_str(&w, Default::default());
+        }
+        Arc::new(harper_core::spell::MergedDictionary::from_dicts(vec![
+            base_dict,
+            Arc::new(custom),
+        ]))
+    };
+
+    let parser = Markdown::default();
+    let document = Document::new(text, &parser, &dict);
+    let mut linter = LintGroup::new_curated(dict, dialect);
+    let lints = linter.lint(&document);
+
+    // Precompute byte offsets for each char index so we can map spans accurately.
+    let char_to_byte: Vec<usize> = text
+        .char_indices()
+        .map(|(i, _)| i)
+        .chain(std::iter::once(text.len()))
+        .collect();
+
+    lints
+        .into_iter()
+        .map(|lint| {
+            let start_ch = lint.span.start.min(char_to_byte.len().saturating_sub(1));
+            let end_ch = lint.span.end.min(char_to_byte.len().saturating_sub(1));
+            let byte_start = char_to_byte[start_ch];
+            let byte_end = char_to_byte[end_ch].max(byte_start);
+            let (line, col) = byte_to_line_col(text, byte_start);
+            let original_text = text.get(byte_start..byte_end).unwrap_or("").to_string();
+            let suggestions = lint
+                .suggestions
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+
+            LintDiagnostic {
+                line,
+                col,
+                byte_start,
+                byte_end,
+                original_text,
+                message: lint.message,
+                kind: format!("{:?}", lint.lint_kind),
+                suggestions,
+            }
+        })
+        .collect()
+}
+
+#[cfg(not(feature = "harper"))]
+fn run_lint(_text: &str, _dialect_name: &str, _dict_path: &Path) -> Vec<LintDiagnostic> {
+    Vec::new()
+}
+
+#[allow(dead_code)]
+fn load_user_words(dict_path: &Path) -> Vec<String> {
+    fs::read_to_string(dict_path)
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
+#[allow(dead_code)]
+fn byte_to_line_col(text: &str, byte_idx: usize) -> (usize, usize) {
+    let prefix = &text[..byte_idx.min(text.len())];
+    let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
+    let col = prefix
+        .rsplit('\n')
+        .next()
+        .map(|s| s.chars().count() + 1)
+        .unwrap_or(1);
+    (line, col)
+}
