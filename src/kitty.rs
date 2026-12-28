@@ -91,6 +91,16 @@ pub fn flush_osc66_overlays(overlays: &[Osc66Overlay]) -> io::Result<()> {
     out.flush()
 }
 
+/// Delete all visible Kitty graphics placements so stale images never linger after file or modal changes.
+pub fn clear_graphics(images_enabled: bool) -> io::Result<()> {
+    if !images_enabled {
+        return Ok(());
+    }
+    let mut out = io::stdout().lock();
+    write!(out, "\x1b_Ga=d,d=A\x1b\\")?;
+    out.flush()
+}
+
 fn format_osc66_meta(scale: HeadingScale) -> String {
     let s = scale.scale.clamp(1, 7);
     if scale.num > 0 && scale.den > 0 && scale.num <= 15 && scale.den <= 15 {

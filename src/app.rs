@@ -159,12 +159,29 @@ pub struct App {
     // File watcher
     watcher: Option<FileWatcher>,
 
-    // Pending multi-key vim prefix (`g`, `f`, `z`, ` `)
+    // Pending multi-key vim prefix (`g`, `f`, `z`, ` `, `]`, `[`)
     pub pending_key: Option<char>,
+
+    // Link hints mode (`fl`)
+    pub link_hints_active: bool,
+    pub link_hint_input: String,
+    pub link_hints: Vec<LinkHint>,
+
+    // Trigger a clean terminal/Kitty graphics clear before the next draw
+    pub needs_terminal_clear: bool,
 
     // Status message
     pub status_message: String,
     clipboard: Option<Clipboard>,
+}
+
+/// An active link hint badge mapped to a visible `VisualRow` and column.
+#[derive(Debug, Clone)]
+pub struct LinkHint {
+    pub row_index: usize,
+    pub col: usize,
+    pub target: String,
+    pub label: String,
 }
 
 impl App {
@@ -239,6 +256,10 @@ impl App {
             image_cache: HashMap::new(),
             watcher,
             pending_key: None,
+            link_hints_active: false,
+            link_hint_input: String::new(),
+            link_hints: Vec::new(),
+            needs_terminal_clear: false,
             status_message: "Press ? for shortcuts".to_string(),
             clipboard: Clipboard::new().ok(),
         };
@@ -313,6 +334,10 @@ impl App {
             image_cache: HashMap::new(),
             watcher: None,
             pending_key: None,
+            link_hints_active: false,
+            link_hint_input: String::new(),
+            link_hints: Vec::new(),
+            needs_terminal_clear: false,
             status_message: "Pager mode (q to quit, / search, za fold)".to_string(),
             clipboard: Clipboard::new().ok(),
         };
@@ -499,6 +524,9 @@ impl App {
                             self.rebuild_tree();
                         } else {
                             self.open_file(&entry.path, None, true);
+                            if self.config.sidebar_autoclose {
+                                self.sidebar_open = false;
+                            }
                             self.active_pane = Pane::Viewer;
                         }
                     }
@@ -525,8 +553,15 @@ impl App {
                     if clicked < self.visual_rows.len() {
                         self.active_row = clicked;
                         self.sync_outline_to_scroll();
-                        if !self.visual_rows[clicked].links.is_empty() {
-                            self.activate_link_at_cursor();
+                        let gutter_w: u16 = if inner.width > 6 { 2 } else { 0 };
+                        let click_col = col.saturating_sub(inner.x + gutter_w) as usize;
+                        let clicked_target = self.visual_rows[clicked]
+                            .link_spans
+                            .iter()
+                            .find(|ls| click_col >= ls.start_col && click_col < ls.end_col)
+                            .map(|ls| ls.target.clone());
+                        if let Some(target) = clicked_target {
+                            self.follow_link(&target);
                         }
                     }
                     return true;
@@ -545,20 +580,22 @@ impl App {
         // Clear pending multi-key prefix on Escape
         if key.code == KeyCode::Esc {
             self.pending_key = None;
+            let prev_overlay = std::mem::replace(&mut self.overlay, Overlay::None);
             if let Overlay::InFileSearch {
                 prev_query,
                 prev_scroll,
                 ..
-            } = std::mem::replace(&mut self.overlay, Overlay::None)
+            } = prev_overlay
             {
                 self.in_file_query = prev_query;
                 self.rebuild_visual_rows();
                 self.scroll = prev_scroll.min(self.visual_rows.len().saturating_sub(1));
                 self.active_row = self.scroll;
+                self.needs_terminal_clear = true;
                 return AppAction::None;
             }
-            if !matches!(self.overlay, Overlay::None) {
-                self.overlay = Overlay::None;
+            if !matches!(prev_overlay, Overlay::None) {
+                self.needs_terminal_clear = true;
                 return AppAction::None;
             }
             if self.in_file_query.is_some() {
@@ -567,6 +604,53 @@ impl App {
                 self.rebuild_visual_rows();
                 return AppAction::None;
             }
+        }
+
+        // Cancel link hints mode on Escape
+        if key.code == KeyCode::Esc && self.link_hints_active {
+            self.link_hints_active = false;
+            self.link_hint_input.clear();
+            self.link_hints.clear();
+            self.status_message = "Link hints canceled".to_string();
+            return AppAction::None;
+        }
+
+        // Route keys while link hints overlay is active
+        if self.link_hints_active {
+            match key.code {
+                KeyCode::Backspace => {
+                    self.link_hint_input.pop();
+                }
+                KeyCode::Char(c) if c.is_ascii_alphabetic() => {
+                    self.link_hint_input.push(c.to_ascii_lowercase());
+                    if let Some(target) = self
+                        .link_hints
+                        .iter()
+                        .find(|h| h.label == self.link_hint_input)
+                        .map(|h| h.target.clone())
+                    {
+                        self.link_hints_active = false;
+                        self.link_hint_input.clear();
+                        self.link_hints.clear();
+                        self.follow_link(&target);
+                    } else if !self
+                        .link_hints
+                        .iter()
+                        .any(|h| h.label.starts_with(&self.link_hint_input))
+                    {
+                        self.link_hints_active = false;
+                        self.link_hint_input.clear();
+                        self.link_hints.clear();
+                        self.status_message = "No matching link hint".to_string();
+                    }
+                }
+                _ => {
+                    self.link_hints_active = false;
+                    self.link_hint_input.clear();
+                    self.link_hints.clear();
+                }
+            }
+            return AppAction::None;
         }
 
         // Route keys to active modal overlay first
@@ -598,15 +682,25 @@ impl App {
                     self.scroll_by(-((self.viewport_height / 2).max(1) as isize));
                     return AppAction::None;
                 }
+                KeyCode::Char('e') => {
+                    self.scroll_viewport_only(1);
+                    return AppAction::None;
+                }
+                KeyCode::Char('y') => {
+                    self.scroll_viewport_only(-1);
+                    return AppAction::None;
+                }
                 _ => {}
             }
         }
 
-        // Handle pending multi-key sequences (`g`, `f`, `z`, ` `)
+        // Handle pending multi-key sequences (`g`, `f`, `z`, ` `, `]`, `[`)
         if let Some(prefix) = self.pending_key.take() {
             match (prefix, key.code) {
                 ('g', KeyCode::Char('g')) => {
                     self.scroll = 0;
+                    self.active_row = 0;
+                    self.sync_outline_to_scroll();
                     return AppAction::None;
                 }
                 ('g', KeyCode::Char('o')) => {
@@ -625,6 +719,10 @@ impl App {
                     self.open_search(SearchMode::Recent);
                     return AppAction::None;
                 }
+                ('f', KeyCode::Char('l')) => {
+                    self.activate_link_hints();
+                    return AppAction::None;
+                }
                 ('z', KeyCode::Char('a')) => {
                     self.toggle_fold_current();
                     return AppAction::None;
@@ -637,9 +735,21 @@ impl App {
                     self.unfold_all();
                     return AppAction::None;
                 }
+                ('z', KeyCode::Char('z')) => {
+                    self.center_cursor();
+                    return AppAction::None;
+                }
                 ('z', KeyCode::Char(c @ '1'..='4')) => {
                     let level = c.to_digit(10).unwrap_or(1) as u8;
                     self.fold_to_level(level);
+                    return AppAction::None;
+                }
+                (']', KeyCode::Char(']')) => {
+                    self.jump_next_header();
+                    return AppAction::None;
+                }
+                ('[', KeyCode::Char('[')) => {
+                    self.jump_prev_header();
                     return AppAction::None;
                 }
                 (' ', KeyCode::Char('e')) => {
@@ -680,6 +790,14 @@ impl App {
             }
             KeyCode::Char(' ') => {
                 self.pending_key = Some(' ');
+                return AppAction::None;
+            }
+            KeyCode::Char(']') => {
+                self.pending_key = Some(']');
+                return AppAction::None;
+            }
+            KeyCode::Char('[') => {
+                self.pending_key = Some('[');
                 return AppAction::None;
             }
             KeyCode::Char('t') => {
@@ -767,6 +885,9 @@ impl App {
                         self.rebuild_tree();
                     } else {
                         self.open_file(&entry.path, None, true);
+                        if self.config.sidebar_autoclose {
+                            self.sidebar_open = false;
+                        }
                         self.active_pane = Pane::Viewer;
                     }
                 }
@@ -815,8 +936,8 @@ impl App {
 
     fn handle_viewer_key(&mut self, key: KeyEvent) {
         match key.code {
-            KeyCode::Char('j') | KeyCode::Down => self.scroll_by(1),
-            KeyCode::Char('k') | KeyCode::Up => self.scroll_by(-1),
+            KeyCode::Char('j') | KeyCode::Down => self.move_cursor_by(1),
+            KeyCode::Char('k') | KeyCode::Up => self.move_cursor_by(-1),
             KeyCode::PageDown => self.scroll_by(self.viewport_height.max(1) as isize),
             KeyCode::PageUp => self.scroll_by(-(self.viewport_height.max(1) as isize)),
             KeyCode::Char('h') | KeyCode::Left => {
@@ -1111,7 +1232,16 @@ impl App {
         self.scroll = 0;
         self.active_row = 0;
         self.outline_selected = 0;
+        self.in_file_query = None;
+        self.search_matches.clear();
+        self.match_cursor = 0;
         self.diagnostics.clear();
+        self.harper_rx = None;
+        self.harper_loading = false;
+        self.link_hints_active = false;
+        self.link_hint_input.clear();
+        self.link_hints.clear();
+        self.needs_terminal_clear = true;
         self.rebuild_visual_rows();
 
         if let Some(line) = target_line {
@@ -1277,7 +1407,9 @@ impl App {
 
     fn toggle_sidebar(&mut self) {
         self.sidebar_open = !self.sidebar_open;
-        if !self.sidebar_open && self.active_pane == Pane::Sidebar {
+        if self.sidebar_open {
+            self.active_pane = Pane::Sidebar;
+        } else if self.active_pane == Pane::Sidebar {
             self.active_pane = Pane::Viewer;
         }
     }
@@ -1418,6 +1550,7 @@ impl App {
             .map(|r| r.line)
             .collect();
         self.search_preview_cache = Some((path, line, preview_lines));
+        self.needs_terminal_clear = true;
     }
 
     fn open_theme_picker(&mut self) {
@@ -1466,6 +1599,84 @@ impl App {
         self.sync_outline_to_scroll();
     }
 
+    /// Move the active cursor row up/down, scrolling the viewport only when it hits an edge.
+    pub fn move_cursor_by(&mut self, delta: isize) {
+        if self.visual_rows.is_empty() {
+            return;
+        }
+        let max_row = self.visual_rows.len().saturating_sub(1) as isize;
+        let next = (self.active_row as isize + delta).clamp(0, max_row) as usize;
+        self.active_row = next;
+
+        let vh = self.viewport_height.max(1);
+        if self.active_row < self.scroll {
+            self.scroll = self.active_row;
+        } else if self.active_row >= self.scroll + vh {
+            self.scroll = self.active_row + 1 - vh;
+        }
+        self.sync_outline_to_scroll();
+    }
+
+    /// Scroll the viewport without moving the cursor unless it leaves the visible range.
+    pub fn scroll_viewport_only(&mut self, delta: isize) {
+        if self.visual_rows.is_empty() {
+            return;
+        }
+        let vh = self.viewport_height.max(1);
+        let max_scroll = self.visual_rows.len().saturating_sub(1) as isize;
+        self.scroll = (self.scroll as isize + delta).clamp(0, max_scroll) as usize;
+
+        if self.active_row < self.scroll {
+            self.active_row = self.scroll;
+        } else if self.active_row >= self.scroll + vh {
+            self.active_row = (self.scroll + vh - 1).min(self.visual_rows.len().saturating_sub(1));
+        }
+        self.sync_outline_to_scroll();
+    }
+
+    /// Vertically center the active cursor row in the viewer viewport (`zz`).
+    pub fn center_cursor(&mut self) {
+        if self.visual_rows.is_empty() {
+            return;
+        }
+        let vh = self.viewport_height.max(1);
+        let max_scroll = self.visual_rows.len().saturating_sub(vh);
+        self.scroll = self.active_row.saturating_sub(vh / 2).min(max_scroll);
+    }
+
+    /// Jump cursor to the next heading below the current active row (`]]`).
+    pub fn jump_next_header(&mut self) {
+        let Some(doc) = &self.doc else {
+            return;
+        };
+        let cur_line = self.current_source_line();
+        if let Some(target_line) = doc
+            .headings
+            .iter()
+            .find(|h| h.source_line > cur_line)
+            .map(|h| h.source_line)
+        {
+            self.scroll_to_source_line(target_line);
+        }
+    }
+
+    /// Jump cursor to the previous heading above the current active row (`[[`).
+    pub fn jump_prev_header(&mut self) {
+        let Some(doc) = &self.doc else {
+            return;
+        };
+        let cur_line = self.current_source_line();
+        if let Some(target_line) = doc
+            .headings
+            .iter()
+            .rev()
+            .find(|h| h.source_line < cur_line)
+            .map(|h| h.source_line)
+        {
+            self.scroll_to_source_line(target_line);
+        }
+    }
+
     fn scroll_to_bottom(&mut self) {
         let end = self.visual_rows.len().saturating_sub(self.viewport_height.max(1));
         self.scroll = end;
@@ -1504,6 +1715,13 @@ impl App {
             .get(self.active_row)
             .or_else(|| self.visual_rows.get(self.scroll))
             .map(|r| r.source_line)
+            .unwrap_or(1)
+    }
+
+    pub fn total_source_lines(&self) -> usize {
+        self.doc
+            .as_ref()
+            .map(|d| d.raw_text.lines().count().max(1))
             .unwrap_or(1)
     }
 
@@ -1593,24 +1811,174 @@ impl App {
         else {
             return;
         };
-        let Some(link) = row.links.first().cloned() else {
+        let Some(link) = row
+            .link_spans
+            .first()
+            .map(|l| l.target.clone())
+            .or_else(|| row.links.first().cloned())
+        else {
             return;
         };
+        self.follow_link(&link);
+    }
+
+    pub fn follow_link(&mut self, link: &str) {
         if link.starts_with("http://") || link.starts_with("https://") {
-            self.status_message = format!("External link: {link}");
+            match std::process::Command::new("xdg-open")
+                .arg(link)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+            {
+                Ok(_) => self.status_message = format!("Opened link: {link}"),
+                Err(e) => self.status_message = format!("Failed to open link ({e}): {link}"),
+            }
             return;
         }
-        let clean = link.split('#').next().unwrap_or(&link);
+
+        if let Some(wiki_raw) = link.strip_prefix("wikilink:") {
+            let (page_part, anchor_part) = match wiki_raw.split_once('#') {
+                Some((p, a)) => (p.trim(), Some(a.trim()).filter(|s| !s.is_empty())),
+                None => (wiki_raw.trim(), None),
+            };
+            if page_part.is_empty() {
+                if let Some(anchor) = anchor_part {
+                    self.jump_to_heading_anchor(anchor);
+                }
+                return;
+            }
+            if let Some(path) = self.resolve_wikilink(page_part) {
+                self.open_file(&path, None, true);
+                if let Some(anchor) = anchor_part {
+                    self.jump_to_heading_anchor(anchor);
+                }
+                return;
+            }
+            self.status_message = format!("Wikilink not found: [[{wiki_raw}]]");
+            return;
+        }
+
+        if let Some(anchor) = link.strip_prefix('#') {
+            self.jump_to_heading_anchor(anchor);
+            return;
+        }
+
+        let (clean, anchor_part) = match link.split_once('#') {
+            Some((p, a)) => (p, Some(a).filter(|s| !s.is_empty())),
+            None => (link, None),
+        };
         if let Some(doc) = &self.doc {
             if let Some(parent) = doc.path.parent() {
                 let candidate = parent.join(clean);
                 if candidate.is_file() && self.config.is_markdown_path(&candidate) {
                     self.open_file(&candidate, None, true);
+                    if let Some(anchor) = anchor_part {
+                        self.jump_to_heading_anchor(anchor);
+                    }
                     return;
                 }
             }
         }
         self.status_message = format!("Link target not found: {link}");
+    }
+
+    fn jump_to_heading_anchor(&mut self, anchor: &str) {
+        let wanted = heading_slug(anchor);
+        let found = self
+            .doc
+            .as_ref()
+            .and_then(|d| {
+                d.headings
+                    .iter()
+                    .find(|h| heading_slug(&h.text) == wanted)
+                    .map(|h| h.source_line)
+            });
+        if let Some(line) = found {
+            self.scroll_to_source_line(line);
+            self.status_message = format!("Jumped to #{anchor}");
+        } else {
+            self.status_message = format!("Anchor not found: #{anchor}");
+        }
+    }
+
+    fn resolve_wikilink(&self, page: &str) -> Option<PathBuf> {
+        let candidates = if page.contains('.') {
+            vec![page.to_string()]
+        } else {
+            let mut v = vec![format!("{page}.md")];
+            for ext in &self.config.markdown_extensions {
+                let c = format!("{page}.{ext}");
+                if !v.contains(&c) {
+                    v.push(c);
+                }
+            }
+            v
+        };
+
+        // 1. Check relative to current document's directory first.
+        if let Some(parent) = self.doc.as_ref().and_then(|d| d.path.parent()) {
+            for name in &candidates {
+                let p = parent.join(name);
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+
+        // 2. Check relative to workspace root.
+        for name in &candidates {
+            let p = self.root.join(name);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+
+        // 3. Fallback search by filename stem across Markdown files under root.
+        let needle = page.to_ascii_lowercase();
+        let files = search::walk_markdown_files(&self.root, &self.root, &self.config);
+        files.into_iter().find(|p| {
+            p.file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s.eq_ignore_ascii_case(&needle))
+                || p.file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s.eq_ignore_ascii_case(&needle))
+        })
+    }
+
+    /// Populate 1- or 2-character home-row hint labels over all visible links (`fl`).
+    pub fn activate_link_hints(&mut self) {
+        let start = self.scroll.min(self.visual_rows.len());
+        let end = (start + self.viewport_height.max(1)).min(self.visual_rows.len());
+        let mut raw_targets: Vec<(usize, usize, String)> = Vec::new();
+        for (abs_idx, row) in self.visual_rows[start..end].iter().enumerate() {
+            let row_idx = start + abs_idx;
+            for ls in &row.link_spans {
+                raw_targets.push((row_idx, ls.start_col, ls.target.clone()));
+            }
+        }
+        if raw_targets.is_empty() {
+            self.link_hints_active = false;
+            self.link_hints.clear();
+            self.link_hint_input.clear();
+            self.status_message = "No visible links".to_string();
+            return;
+        }
+        let labels = generate_hint_labels(raw_targets.len());
+        self.link_hints = raw_targets
+            .into_iter()
+            .zip(labels)
+            .map(|((row_index, col, target), label)| LinkHint {
+                row_index,
+                col,
+                target,
+                label,
+            })
+            .collect();
+        self.link_hint_input.clear();
+        self.link_hints_active = true;
+        self.status_message = "Hint mode: type label (Esc to cancel)".to_string();
     }
 
     fn yank_current_code_block(&mut self) {
@@ -1711,6 +2079,46 @@ pub fn active_outline_index(
         .or_else(|| (!headings.is_empty()).then_some(0))
 }
 
+/// Convert a Markdown heading or fragment into a lowercase hyphenated anchor slug.
+pub fn heading_slug(raw: &str) -> String {
+    let mut slug = String::new();
+    let mut last_dash = false;
+    for ch in raw.trim().to_ascii_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch);
+            last_dash = false;
+        } else if (ch.is_whitespace() || ch == '-' || ch == '_') && !last_dash && !slug.is_empty() {
+            slug.push('-');
+            last_dash = true;
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    slug
+}
+
+/// Assign 1-char home-row labels when `count <= 26`, otherwise 2-char home-row combinations.
+pub fn generate_hint_labels(count: usize) -> Vec<String> {
+    const KEYS: &[char] = &[
+        'a', 's', 'd', 'f', 'j', 'k', 'l', 'g', 'h', 'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o',
+        'p', 'z', 'x', 'c', 'v', 'b', 'n', 'm',
+    ];
+    if count <= KEYS.len() {
+        return KEYS.iter().take(count).map(|c| c.to_string()).collect();
+    }
+    let mut out = Vec::with_capacity(count);
+    'outer: for a in KEYS {
+        for b in KEYS {
+            out.push(format!("{a}{b}"));
+            if out.len() >= count {
+                break 'outer;
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1745,5 +2153,25 @@ mod tests {
         assert_eq!(active_outline_index(&headings, 24), Some(1));
         assert_eq!(active_outline_index(&headings, 40), Some(2));
         assert_eq!(active_outline_index(&[], 5), None);
+    }
+
+    #[test]
+    fn heading_slug_normalizes_titles() {
+        assert_eq!(heading_slug("Hello World!"), "hello-world");
+        assert_eq!(heading_slug("  Quick_Start -- Guide "), "quick-start-guide");
+        assert_eq!(heading_slug("Section 2: Setup"), "section-2-setup");
+    }
+
+    #[test]
+    fn generate_hint_labels_uses_one_or_two_keys() {
+        let small = generate_hint_labels(5);
+        assert_eq!(small.len(), 5);
+        assert!(small.iter().all(|l| l.len() == 1));
+        assert_eq!(small[0], "a");
+
+        let large = generate_hint_labels(30);
+        assert_eq!(large.len(), 30);
+        assert!(large.iter().all(|l| l.len() == 2));
+        assert_eq!(large[0], "aa");
     }
 }

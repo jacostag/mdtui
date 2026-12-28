@@ -246,6 +246,11 @@ fn run_event_loop(
         }
 
         if dirty {
+            if app.needs_terminal_clear {
+                let _ = kitty::clear_graphics(app.kitty.images);
+                terminal.clear()?;
+                app.needs_terminal_clear = false;
+            }
             let mut osc66_overlays = Vec::new();
             terminal.draw(|frame| {
                 osc66_overlays = ui::render(frame, app);

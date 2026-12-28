@@ -180,8 +180,13 @@ Copy [`config.example.toml`](config.example.toml) to `~/.config/mdtui/config.tom
 
 | Action | Default |
 | --- | --- |
-| Scroll / jump | `j`/`k` (or `↓`/`↑`), `Ctrl+d`/`Ctrl+u`, `gg`/`G` |
-| Switch pane focus / follow `.md` link | `h`/`l` (or `←`/`→`), `Enter` |
+| Move cursor down / up | `j`/`k` (or `↓`/`↑`) |
+| Scroll viewport down / up | `Ctrl+e` / `Ctrl+y` |
+| Half-page scroll / top / bottom | `Ctrl+d`/`Ctrl+u`, `gg`/`G` |
+| Next / previous header | `]]` / `[[` |
+| Center cursor on screen | `zz` |
+| Switch pane focus / follow link | `h`/`l` (or `←`/`→`), `Enter`, or click |
+| Link hints (URL / `.md` / `[[wikilink]]`) | `fl` |
 | Jump history back / forward | `Ctrl+o` / `Ctrl+i` |
 | Toggle file explorer sidebar | `Ctrl+b` / `SPC e` |
 | Toggle document outline | `t` / `go` |

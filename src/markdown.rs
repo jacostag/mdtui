@@ -234,6 +234,14 @@ pub enum VisualRowKind {
     },
 }
 
+/// A clickable hyperlink span on a single rendered `VisualRow` (0-indexed display columns).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkSpan {
+    pub start_col: usize,
+    pub end_col: usize,
+    pub target: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct VisualRow {
     pub line: Line<'static>,
@@ -241,6 +249,7 @@ pub struct VisualRow {
     pub block_index: usize,
     pub kind: VisualRowKind,
     pub links: Vec<String>,
+    pub link_spans: Vec<LinkSpan>,
     pub plain_text: String,
 }
 
@@ -701,6 +710,7 @@ impl ParsedDocument {
                         block_index: block_idx,
                         kind: VisualRowKind::Normal,
                         links: Vec::new(),
+link_spans: Vec::new(),
                         plain_text: "frontmatter".to_string(),
                     });
                     for fm in lines {
@@ -713,6 +723,7 @@ impl ParsedDocument {
                             block_index: block_idx,
                             kind: VisualRowKind::Normal,
                             links: Vec::new(),
+link_spans: Vec::new(),
                             plain_text: fm.clone(),
                         });
                     }
@@ -736,7 +747,20 @@ impl ParsedDocument {
                         let hashes = "#".repeat(*level as usize);
                         format!("{marker}{hashes} {text}")
                     };
-                    let links: Vec<String> = runs.iter().filter_map(|r| r.link.clone()).collect();
+                    let expanded_heading = expand_inline_links(runs);
+                    let links: Vec<String> = expanded_heading
+                        .iter()
+                        .filter_map(|r| r.link.clone())
+                        .collect();
+                    let heading_link_spans = if let Some(first) = links.first() {
+                        vec![LinkSpan {
+                            start_col: 0,
+                            end_col: display.chars().count(),
+                            target: first.clone(),
+                        }]
+                    } else {
+                        Vec::new()
+                    };
 
                     let mut style = Style::default().fg(color).add_modifier(Modifier::BOLD);
                     if let Some(lc) = heading_lint_color {
@@ -757,6 +781,7 @@ impl ParsedDocument {
                             scale,
                         },
                         links,
+                        link_spans: heading_link_spans,
                         plain_text: display,
                     });
                     // Reserve extra rows so Ratatui scrolling matches OSC 66 height.
@@ -767,21 +792,37 @@ impl ParsedDocument {
                             block_index: block_idx,
                             kind: VisualRowKind::HeadingPad,
                             links: Vec::new(),
+                            link_spans: Vec::new(),
                             plain_text: String::new(),
                         });
                     }
                 }
                 DocBlock::Paragraph { runs, .. } => {
-                    let (line, _plain, links) = runs_to_line(runs, theme, line_lints, "");
+                    let (line, _plain, links, raw_link_spans) =
+                        runs_to_line_with_spans(runs, theme, line_lints, "");
                     let wrapped = wrap_styled_line(line.spans, max_w, "");
-                    for (widx, wline) in wrapped.into_iter().enumerate() {
+                    let mut span_cursor = 0usize;
+                    for wline in wrapped {
                         let plain = line_plain_text(&wline);
+                        let row_link_spans = extract_link_spans_for_wrapped(
+                            &wline,
+                            theme,
+                            &raw_link_spans,
+                            &mut span_cursor,
+                        );
+                        let row_links: Vec<String> = if row_link_spans.is_empty() {
+                            Vec::new()
+                        } else {
+                            row_link_spans.iter().map(|l| l.target.clone()).collect()
+                        };
+                        let _ = &links;
                         rows.push(VisualRow {
                             line: highlight_search(wline, query_lower.as_deref(), theme),
                             source_line: src_line,
                             block_index: block_idx,
                             kind: VisualRowKind::Normal,
-                            links: if widx == 0 { links.clone() } else { Vec::new() },
+                            links: row_links,
+                            link_spans: row_link_spans,
                             plain_text: plain,
                         });
                     }
@@ -806,18 +847,33 @@ impl ParsedDocument {
                     } else {
                         theme.list_marker
                     };
-                    let (mut line, _plain, links) = runs_to_line(runs, theme, line_lints, "");
+                    let (mut line, _plain, links, raw_link_spans) =
+                        runs_to_line_with_spans(runs, theme, line_lints, "");
                     line.spans
                         .insert(0, Span::styled(bullet, Style::default().fg(marker_color)));
                     let wrapped = wrap_styled_line(line.spans, max_w, &continuation);
-                    for (widx, wline) in wrapped.into_iter().enumerate() {
+                    let mut span_cursor = 0usize;
+                    for wline in wrapped {
                         let plain = line_plain_text(&wline);
+                        let row_link_spans = extract_link_spans_for_wrapped(
+                            &wline,
+                            theme,
+                            &raw_link_spans,
+                            &mut span_cursor,
+                        );
+                        let row_links: Vec<String> = if row_link_spans.is_empty() {
+                            Vec::new()
+                        } else {
+                            row_link_spans.iter().map(|l| l.target.clone()).collect()
+                        };
+                        let _ = &links;
                         rows.push(VisualRow {
                             line: highlight_search(wline, query_lower.as_deref(), theme),
                             source_line: src_line,
                             block_index: block_idx,
                             kind: VisualRowKind::Normal,
-                            links: if widx == 0 { links.clone() } else { Vec::new() },
+                            links: row_links,
+                            link_spans: row_link_spans,
                             plain_text: plain,
                         });
                     }
@@ -837,6 +893,7 @@ impl ParsedDocument {
                         block_index: block_idx,
                         kind: VisualRowKind::Normal,
                         links: Vec::new(),
+link_spans: Vec::new(),
                         plain_text: header_label,
                     });
 
@@ -862,6 +919,7 @@ impl ParsedDocument {
                             block_index: block_idx,
                             kind: VisualRowKind::Normal,
                             links: Vec::new(),
+link_spans: Vec::new(),
                             plain_text: plain,
                         });
                     }
@@ -875,6 +933,7 @@ impl ParsedDocument {
                         block_index: block_idx,
                         kind: VisualRowKind::Normal,
                         links: Vec::new(),
+link_spans: Vec::new(),
                         plain_text: String::new(),
                     });
                 }
@@ -895,6 +954,7 @@ impl ParsedDocument {
                             block_index: block_idx,
                             kind: VisualRowKind::Normal,
                             links: Vec::new(),
+link_spans: Vec::new(),
                             plain_text: header,
                         });
                     }
@@ -903,7 +963,8 @@ impl ParsedDocument {
                             .get(&(src_line + idx))
                             .map(Vec::as_slice)
                             .unwrap_or(&[]);
-                        let (mut line, _plain, links) = runs_to_line(qruns, theme, qline_lints, "");
+                        let (mut line, _plain, links, raw_link_spans) =
+                            runs_to_line_with_spans(qruns, theme, qline_lints, "");
                         let mut bar_style = Style::default().fg(bar_color);
                         if let Some(bg) = tint_bg {
                             bar_style = bar_style.bg(bg);
@@ -920,6 +981,7 @@ impl ParsedDocument {
                             }
                         }
                         let wrapped = wrap_styled_line(line.spans, max_w, "▌ ");
+                        let mut span_cursor = 0usize;
                         for (widx, mut wline) in wrapped.into_iter().enumerate() {
                             if let Some(bg) = tint_bg {
                                 if widx > 0 {
@@ -929,12 +991,25 @@ impl ParsedDocument {
                                 }
                             }
                             let plain = line_plain_text(&wline);
+                            let row_link_spans = extract_link_spans_for_wrapped(
+                                &wline,
+                                theme,
+                                &raw_link_spans,
+                                &mut span_cursor,
+                            );
+                            let row_links: Vec<String> = if row_link_spans.is_empty() {
+                                Vec::new()
+                            } else {
+                                row_link_spans.iter().map(|l| l.target.clone()).collect()
+                            };
+                            let _ = &links;
                             rows.push(VisualRow {
                                 line: highlight_search(wline, query_lower.as_deref(), theme),
                                 source_line: src_line + idx,
                                 block_index: block_idx,
                                 kind: VisualRowKind::Normal,
-                                links: if widx == 0 { links.clone() } else { Vec::new() },
+                                links: row_links,
+                                link_spans: row_link_spans,
                                 plain_text: plain,
                             });
                         }
@@ -999,6 +1074,7 @@ impl ParsedDocument {
                         block_index: block_idx,
                         kind: VisualRowKind::Normal,
                         links: Vec::new(),
+link_spans: Vec::new(),
                         plain_text: String::new(),
                     });
                     if !header.is_empty() {
@@ -1018,6 +1094,7 @@ impl ParsedDocument {
                             block_index: block_idx,
                             kind: VisualRowKind::Normal,
                             links: Vec::new(),
+link_spans: Vec::new(),
                             plain_text: hline,
                         });
                         rows.push(VisualRow {
@@ -1029,6 +1106,7 @@ impl ParsedDocument {
                             block_index: block_idx,
                             kind: VisualRowKind::Normal,
                             links: Vec::new(),
+link_spans: Vec::new(),
                             plain_text: String::new(),
                         });
                     }
@@ -1047,6 +1125,7 @@ impl ParsedDocument {
                             block_index: block_idx,
                             kind: VisualRowKind::Normal,
                             links: Vec::new(),
+link_spans: Vec::new(),
                             plain_text: rline,
                         });
                     }
@@ -1059,6 +1138,7 @@ impl ParsedDocument {
                         block_index: block_idx,
                         kind: VisualRowKind::Normal,
                         links: Vec::new(),
+link_spans: Vec::new(),
                         plain_text: String::new(),
                     });
                 }
@@ -1090,6 +1170,7 @@ impl ParsedDocument {
                                     row_offset,
                                 },
                                 links: Vec::new(),
+link_spans: Vec::new(),
                                 plain_text: text,
                             });
                         }
@@ -1106,6 +1187,11 @@ impl ParsedDocument {
                             block_index: block_idx,
                             kind: VisualRowKind::Normal,
                             links: vec![url.clone()],
+                            link_spans: vec![LinkSpan {
+                                start_col: 0,
+                                end_col: placeholder.chars().count(),
+                                target: url.clone(),
+                            }],
                             plain_text: placeholder,
                         });
                     }
@@ -1118,6 +1204,7 @@ impl ParsedDocument {
                         block_index: block_idx,
                         kind: VisualRowKind::Normal,
                         links: Vec::new(),
+link_spans: Vec::new(),
                         plain_text: "---".to_string(),
                     });
                 }
@@ -1128,6 +1215,7 @@ impl ParsedDocument {
                         block_index: block_idx,
                         kind: VisualRowKind::Normal,
                         links: Vec::new(),
+link_spans: Vec::new(),
                         plain_text: String::new(),
                     });
                 }
@@ -1142,24 +1230,127 @@ fn line_plain_text(line: &Line<'_>) -> String {
     line.spans.iter().map(|s| s.content.as_ref()).collect()
 }
 
+/// Split inline runs to turn `[[wikilinks]]` and bare `http(s)://` URLs into clickable link runs.
+pub fn expand_inline_links(runs: &[StyledRun]) -> Vec<StyledRun> {
+    let mut out = Vec::with_capacity(runs.len());
+    for run in runs {
+        if run.code || run.link.is_some() {
+            out.push(run.clone());
+            continue;
+        }
+        let text = run.text.as_str();
+        let mut idx = 0usize;
+        while idx < text.len() {
+            let rest = &text[idx..];
+            // Find next candidate: `[[`, `https://`, or `http://`
+            let wiki_pos = rest.find("[[");
+            let https_pos = rest.find("https://");
+            let http_pos = rest.find("http://");
+            let url_pos = match (https_pos, http_pos) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+
+            let next = match (wiki_pos, url_pos) {
+                (Some(w), Some(u)) if w <= u => Some((w, true)),
+                (Some(_), Some(u)) => Some((u, false)),
+                (Some(w), None) => Some((w, true)),
+                (None, Some(u)) => Some((u, false)),
+                (None, None) => None,
+            };
+
+            let Some((rel, is_wiki)) = next else {
+                out.push(StyledRun {
+                    text: rest.to_string(),
+                    ..run.clone()
+                });
+                break;
+            };
+
+            if rel > 0 {
+                out.push(StyledRun {
+                    text: rest[..rel].to_string(),
+                    ..run.clone()
+                });
+            }
+
+            let after = &rest[rel..];
+            if is_wiki {
+                if let Some(close) = after[2..].find("]]") {
+                    let inner = &after[2..2 + close];
+                    let (target_raw, display) = match inner.split_once('|') {
+                        Some((t, alias)) => (t.trim(), alias.trim()),
+                        None => (inner.trim(), inner.trim()),
+                    };
+                    if !target_raw.is_empty() {
+                        out.push(StyledRun {
+                            text: display.to_string(),
+                            link: Some(format!("wikilink:{target_raw}")),
+                            ..run.clone()
+                        });
+                        idx += rel + 2 + close + 2;
+                        continue;
+                    }
+                }
+                // Unclosed `[[`: emit literally and continue past it.
+                out.push(StyledRun {
+                    text: "[[".to_string(),
+                    ..run.clone()
+                });
+                idx += rel + 2;
+            } else {
+                let raw_end = after
+                    .find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | '>' | '"' | '\''))
+                    .unwrap_or(after.len());
+                let mut url = &after[..raw_end];
+                // Trim trailing sentence punctuation commonly attached to bare URLs.
+                while let Some(last) = url.chars().last() {
+                    if matches!(last, '.' | ',' | ';' | ':' | '!' | '?') {
+                        url = &url[..url.len() - last.len_utf8()];
+                    } else {
+                        break;
+                    }
+                }
+                if url.len() > 8 {
+                    out.push(StyledRun {
+                        text: url.to_string(),
+                        link: Some(url.to_string()),
+                        ..run.clone()
+                    });
+                    idx += rel + url.len();
+                } else {
+                    out.push(StyledRun {
+                        text: after[..raw_end.max(1)].to_string(),
+                        ..run.clone()
+                    });
+                    idx += rel + raw_end.max(1);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Split inline runs at word-level Harper diagnostic boundaries so only flagged words
 /// receive red (`lint_error`) or amber (`lint_warn`) underlines.
-fn runs_to_line(
+fn runs_to_line_with_spans(
     runs: &[StyledRun],
     theme: &Theme,
     line_lints: &[(usize, usize, bool)],
     prefix: &str,
-) -> (Line<'static>, String, Vec<String>) {
+) -> (Line<'static>, String, Vec<String>, Vec<String>) {
+    let expanded = expand_inline_links(runs);
     let mut spans = Vec::new();
     let mut plain = String::from(prefix);
     let mut links = Vec::new();
+    let mut ordered_link_targets = Vec::new();
 
     if !prefix.is_empty() {
         spans.push(Span::styled(prefix.to_string(), Style::default().fg(theme.fg)));
     }
 
     let mut char_cursor = prefix.chars().count();
-    for run in runs {
+    for run in &expanded {
         let mut base_style = Style::default().fg(theme.fg);
         if run.bold {
             base_style = base_style.add_modifier(Modifier::BOLD);
@@ -1178,6 +1369,7 @@ fn runs_to_line(
             if !links.contains(url) {
                 links.push(url.clone());
             }
+            ordered_link_targets.push(url.clone());
         }
 
         plain.push_str(&run.text);
@@ -1237,7 +1429,67 @@ fn runs_to_line(
         }
     }
 
-    (Line::from(spans), plain, links)
+    (Line::from(spans), plain, links, ordered_link_targets)
+}
+
+/// Extract column-accurate `LinkSpan`s from a wrapped `Line` by grouping contiguous link-styled spans.
+fn extract_link_spans_for_wrapped(
+    line: &Line<'_>,
+    theme: &Theme,
+    ordered_targets: &[String],
+    cursor: &mut usize,
+) -> Vec<LinkSpan> {
+    if ordered_targets.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut col = 0usize;
+    let mut active_start: Option<usize> = None;
+    let mut active_end = 0usize;
+    for sp in &line.spans {
+        let len = sp.content.chars().count();
+        let is_link = sp.style.fg == Some(theme.link)
+            && sp.style.add_modifier.contains(Modifier::UNDERLINED);
+        if is_link && len > 0 {
+            if active_start.is_none() {
+                active_start = Some(col);
+            }
+            active_end = col + len;
+        } else if let Some(s) = active_start.take() {
+            let target = ordered_targets
+                .get(*cursor)
+                .or_else(|| ordered_targets.last())
+                .cloned();
+            if let Some(t) = target {
+                out.push(LinkSpan {
+                    start_col: s,
+                    end_col: active_end,
+                    target: t,
+                });
+                if *cursor + 1 < ordered_targets.len() {
+                    *cursor += 1;
+                }
+            }
+        }
+        col += len;
+    }
+    if let Some(s) = active_start {
+        let target = ordered_targets
+            .get(*cursor)
+            .or_else(|| ordered_targets.last())
+            .cloned();
+        if let Some(t) = target {
+            out.push(LinkSpan {
+                start_col: s,
+                end_col: active_end,
+                target: t,
+            });
+            if *cursor + 1 < ordered_targets.len() {
+                *cursor += 1;
+            }
+        }
+    }
+    out
 }
 
 /// Word-wrap styled spans to `max_width` columns while preserving inline styles and
@@ -1529,7 +1781,7 @@ mod tests {
             link: None,
         }];
         // Flag "teh" (cols 10..13) as a Spelling error (red).
-        let (line, _, _) = runs_to_line(&runs, &theme, &[(10, 13, true)], "");
+        let (line, _, _, _) = runs_to_line_with_spans(&runs, &theme, &[(10, 13, true)], "");
         assert_eq!(line.spans.len(), 3);
         assert_eq!(line.spans[0].content, "This is a ");
         assert!(!line.spans[0].style.add_modifier.contains(Modifier::UNDERLINED));
@@ -1538,6 +1790,40 @@ mod tests {
         assert_eq!(line.spans[1].style.underline_color, Some(theme.lint_error));
         assert_eq!(line.spans[2].content, " test");
         assert!(!line.spans[2].style.add_modifier.contains(Modifier::UNDERLINED));
+    }
+
+    #[test]
+    fn expand_inline_links_detects_wikilinks_and_bare_urls() {
+        let runs = vec![
+            StyledRun {
+                text: "See [[Notes/Home|Home Page]] and https://example.com.".to_string(),
+                bold: false,
+                italic: false,
+                strikethrough: false,
+                code: false,
+                link: None,
+            },
+            StyledRun {
+                text: "[[NotALink]]".to_string(),
+                bold: false,
+                italic: false,
+                strikethrough: false,
+                code: true,
+                link: None,
+            },
+        ];
+        let expanded = expand_inline_links(&runs);
+        let links: Vec<(&str, &str)> = expanded
+            .iter()
+            .filter_map(|r| Some((r.text.as_str(), r.link.as_deref()?)))
+            .collect();
+        assert_eq!(
+            links,
+            vec![
+                ("Home Page", "wikilink:Notes/Home"),
+                ("https://example.com", "https://example.com"),
+            ]
+        );
     }
 
     #[test]
