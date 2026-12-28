@@ -119,7 +119,8 @@ pub enum DocBlock {
     ListItem {
         depth: usize,
         ordered_index: Option<u64>,
-        task: Option<bool>,
+        /// Task checkbox state: `' '` undone, `'x'` done, `'?'` pending, `'/'` partial.
+        task: Option<char>,
         runs: Vec<StyledRun>,
         source_line: usize,
     },
@@ -137,6 +138,8 @@ pub enum DocBlock {
         alignments: Vec<Alignment>,
         header: Vec<String>,
         rows: Vec<Vec<String>>,
+        header_runs: Vec<Vec<StyledRun>>,
+        rows_runs: Vec<Vec<Vec<StyledRun>>>,
         source_line: usize,
     },
     Image {
@@ -288,7 +291,7 @@ impl ParsedDocument {
 
         let mut heading_state: Option<(u8, usize)> = None;
         let mut list_stack: Vec<Option<u64>> = Vec::new();
-        let mut item_state: Option<(usize, Option<u64>, Option<bool>, usize)> = None;
+        let mut item_state: Option<(usize, Option<u64>, Option<char>, usize)> = None;
         let mut code_state: Option<(Option<String>, String, usize)> = None;
         let mut quote_depth = 0usize;
         let mut quote_lines: Vec<Vec<StyledRun>> = Vec::new();
@@ -301,8 +304,13 @@ impl ParsedDocument {
         let mut table_alignments: Vec<Alignment> = Vec::new();
         let mut table_header: Vec<String> = Vec::new();
         let mut table_rows: Vec<Vec<String>> = Vec::new();
+        let mut table_header_runs: Vec<Vec<StyledRun>> = Vec::new();
+        let mut table_rows_runs: Vec<Vec<Vec<StyledRun>>> = Vec::new();
         let mut table_cur_row: Vec<String> = Vec::new();
+        let mut table_cur_row_runs: Vec<Vec<StyledRun>> = Vec::new();
         let mut table_cur_cell = String::new();
+        let mut table_cur_cell_runs: Vec<StyledRun> = Vec::new();
+        let mut table_cur_link: Option<String> = None;
         let mut table_in_head = false;
         let mut table_start_line = 1usize;
 
@@ -344,33 +352,95 @@ impl ParsedDocument {
                     Event::Start(Tag::TableHead) => {
                         table_in_head = true;
                         table_cur_row.clear();
+                        table_cur_row_runs.clear();
                     }
                     Event::End(TagEnd::TableHead) => {
                         table_header = std::mem::take(&mut table_cur_row);
+                        table_header_runs = std::mem::take(&mut table_cur_row_runs);
                         table_in_head = false;
                     }
-                    Event::Start(Tag::TableRow) => table_cur_row.clear(),
+                    Event::Start(Tag::TableRow) => {
+                        table_cur_row.clear();
+                        table_cur_row_runs.clear();
+                    }
                     Event::End(TagEnd::TableRow) => {
                         table_rows.push(std::mem::take(&mut table_cur_row));
+                        table_rows_runs.push(std::mem::take(&mut table_cur_row_runs));
                     }
-                    Event::Start(Tag::TableCell) => table_cur_cell.clear(),
+                    Event::Start(Tag::TableCell) => {
+                        table_cur_cell.clear();
+                        table_cur_cell_runs.clear();
+                        table_cur_link = None;
+                    }
                     Event::End(TagEnd::TableCell) => {
                         table_cur_row.push(std::mem::take(&mut table_cur_cell).trim().to_string());
+                        table_cur_row_runs.push(std::mem::take(&mut table_cur_cell_runs));
                     }
-                    Event::Text(t) | Event::Code(t) => table_cur_cell.push_str(&t),
-                    Event::SoftBreak | Event::HardBreak => table_cur_cell.push(' '),
+                    Event::Start(Tag::Link { dest_url, .. }) => {
+                        table_cur_link = Some(dest_url.to_string());
+                    }
+                    Event::End(TagEnd::Link) => {
+                        table_cur_link = None;
+                    }
+                    Event::Text(t) => {
+                        table_cur_cell.push_str(&t);
+                        table_cur_cell_runs.push(StyledRun {
+                            text: t.to_string(),
+                            bold: false,
+                            italic: false,
+                            strikethrough: false,
+                            code: false,
+                            link: table_cur_link.clone(),
+                        });
+                    }
+                    Event::Code(t) => {
+                        table_cur_cell.push_str(&t);
+                        table_cur_cell_runs.push(StyledRun {
+                            text: t.to_string(),
+                            bold: false,
+                            italic: false,
+                            strikethrough: false,
+                            code: true,
+                            link: table_cur_link.clone(),
+                        });
+                    }
+                    Event::SoftBreak | Event::HardBreak => {
+                        table_cur_cell.push(' ');
+                        table_cur_cell_runs.push(StyledRun {
+                            text: " ".to_string(),
+                            bold: false,
+                            italic: false,
+                            strikethrough: false,
+                            code: false,
+                            link: table_cur_link.clone(),
+                        });
+                    }
                     Event::End(TagEnd::Table) => {
                         in_table = false;
                         if table_in_head && !table_cur_row.is_empty() {
                             table_header = std::mem::take(&mut table_cur_row);
+                            table_header_runs = std::mem::take(&mut table_cur_row_runs);
                         }
+                        let header_runs = std::mem::take(&mut table_header_runs);
+                        let rows_runs = std::mem::take(&mut table_rows_runs);
+                        let table_runs: Vec<StyledRun> = header_runs
+                            .iter()
+                            .chain(rows_runs.iter().flatten())
+                            .flatten()
+                            .cloned()
+                            .collect();
+                        let linked_imgs =
+                            linked_image_blocks(&table_runs, base_dir.as_deref(), table_start_line);
                         blocks.push(DocBlock::Table {
                             alignments: std::mem::take(&mut table_alignments),
                             header: std::mem::take(&mut table_header),
                             rows: std::mem::take(&mut table_rows),
+                            header_runs,
+                            rows_runs,
                             source_line: table_start_line,
                         });
                         blocks.push(DocBlock::Blank);
+                        blocks.extend(linked_imgs);
                     }
                     _ => {}
                 }
@@ -467,11 +537,15 @@ impl ParsedDocument {
                         } else if item_state.is_none() {
                             let runs = std::mem::take(&mut cur_runs);
                             if !runs.is_empty() {
+                                let start_line = in_paragraph_start.take().unwrap_or(src_line);
+                                let linked_imgs =
+                                    linked_image_blocks(&runs, base_dir.as_deref(), start_line);
                                 blocks.push(DocBlock::Paragraph {
                                     runs,
-                                    source_line: in_paragraph_start.take().unwrap_or(src_line),
+                                    source_line: start_line,
                                 });
                                 blocks.push(DocBlock::Blank);
+                                blocks.extend(linked_imgs);
                             }
                         }
                     }
@@ -490,17 +564,32 @@ impl ParsedDocument {
                             if callout.is_some() && !lines.is_empty() {
                                 lines.remove(0);
                             }
+                            let quote_runs: Vec<StyledRun> =
+                                lines.iter().flatten().cloned().collect();
+                            let linked_imgs = linked_image_blocks(
+                                &quote_runs,
+                                base_dir.as_deref(),
+                                quote_start_line,
+                            );
                             blocks.push(DocBlock::Blockquote {
                                 callout,
                                 lines,
                                 source_line: quote_start_line,
                             });
                             blocks.push(DocBlock::Blank);
+                            blocks.extend(linked_imgs);
                         }
                     }
                     TagEnd::Item => {
-                        if let Some((depth, ordered_index, task, start_line)) = item_state.take() {
-                            let runs = std::mem::take(&mut cur_runs);
+                        if let Some((depth, ordered_index, mut task, start_line)) =
+                            item_state.take()
+                        {
+                            let mut runs = std::mem::take(&mut cur_runs);
+                            if task.is_none() {
+                                task = extract_custom_task_marker(&mut runs);
+                            }
+                            let linked_imgs =
+                                linked_image_blocks(&runs, base_dir.as_deref(), start_line);
                             blocks.push(DocBlock::ListItem {
                                 depth,
                                 ordered_index,
@@ -508,6 +597,7 @@ impl ParsedDocument {
                                 runs,
                                 source_line: start_line,
                             });
+                            blocks.extend(linked_imgs);
                         }
                     }
                     TagEnd::List(_) => {
@@ -558,7 +648,7 @@ impl ParsedDocument {
                 }
                 Event::TaskListMarker(checked) => {
                     if let Some((_, _, ref mut task, _)) = item_state {
-                        *task = Some(checked);
+                        *task = Some(if checked { 'x' } else { ' ' });
                     }
                 }
                 Event::SoftBreak => {
@@ -648,6 +738,7 @@ impl ParsedDocument {
         diagnostics: &[LintDiagnostic],
         code_cache: &mut HashMap<(usize, String), Vec<Line<'static>>>,
         show_code_line_numbers: bool,
+        wrap_lines: bool,
     ) -> Vec<VisualRow> {
         let mut rows = Vec::new();
         let mut folded_level: Option<u8> = None;
@@ -739,9 +830,8 @@ link_spans: Vec::new(),
                     let color = theme.heading_color(*level);
                     let scale = heading_scales[(level.saturating_sub(1) as usize).min(5)];
                     let effective_rows = scale.effective_rows(text_sizing_enabled);
-                    let use_scaled_heading = text_sizing_enabled && scale.scale > 1;
-                    // In Kitty OSC 66 mode, drop literal `#` hashes — the larger scaled font conveys level cleanly.
-                    let display = if use_scaled_heading {
+                    // In Kitty OSC 66 mode, drop literal `#` hashes on all headings (H1..H6).
+                    let display = if text_sizing_enabled {
                         format!("{marker}{text}")
                     } else {
                         let hashes = "#".repeat(*level as usize);
@@ -836,16 +926,19 @@ link_spans: Vec::new(),
                 } => {
                     let indent = "  ".repeat(*depth);
                     let bullet = match (task, ordered_index) {
-                        (Some(true), _) => format!("{indent}[✓] "),
-                        (Some(false), _) => format!("{indent}[ ] "),
+                        (Some('x'), _) => format!("{indent}[✓] "),
+                        (Some('?'), _) => format!("{indent}[?] "),
+                        (Some('/'), _) => format!("{indent}[/] "),
+                        (Some(_), _) => format!("{indent}[ ] "),
                         (None, Some(n)) => format!("{indent}{n}. "),
                         (None, None) => format!("{indent}• "),
                     };
                     let continuation = " ".repeat(bullet.chars().count());
-                    let marker_color = if *task == Some(true) {
-                        theme.task_done
-                    } else {
-                        theme.list_marker
+                    let marker_color = match task {
+                        Some('x') => theme.task_done,
+                        Some('?') => theme.warning,
+                        Some('/') => theme.accent,
+                        _ => theme.list_marker,
                     };
                     let (mut line, _plain, links, raw_link_spans) =
                         runs_to_line_with_spans(runs, theme, line_lints, "");
@@ -883,7 +976,7 @@ link_spans: Vec::new(),
                         .as_deref()
                         .map(|l| format!("┌─ {l} "))
                         .unwrap_or_else(|| "┌─ code ".to_string());
-                    let pad = "─".repeat(max_w.saturating_sub(header_label.chars().count() + 1).min(66));
+                    let pad = "─".repeat(max_w.saturating_sub(header_label.chars().count() + 1));
                     rows.push(VisualRow {
                         line: Line::from(Span::styled(
                             format!("{header_label}{pad}"),
@@ -903,6 +996,11 @@ link_spans: Vec::new(),
                         .or_insert_with(|| highlight_code(code, lang.as_deref(), theme))
                         .clone();
                     let num_w = highlighted.len().max(1).to_string().len();
+                    let cont_indent = if show_code_line_numbers {
+                        format!("│ {} │ ", " ".repeat(num_w))
+                    } else {
+                        "│ ".to_string()
+                    };
                     for (offset, mut code_line) in highlighted.into_iter().enumerate() {
                         if show_code_line_numbers {
                             if let Some(first) = code_line.spans.first_mut() {
@@ -912,18 +1010,31 @@ link_spans: Vec::new(),
                                 }
                             }
                         }
-                        let plain = line_plain_text(&code_line);
-                        rows.push(VisualRow {
-                            line: highlight_search(code_line, query_lower.as_deref(), theme),
-                            source_line: src_line + offset + 1,
-                            block_index: block_idx,
-                            kind: VisualRowKind::Normal,
-                            links: Vec::new(),
-link_spans: Vec::new(),
-                            plain_text: plain,
-                        });
+                        let lines = if wrap_lines {
+                            wrap_styled_line(code_line.spans, max_w, &cont_indent)
+                        } else {
+                            vec![code_line]
+                        };
+                        for (widx, mut wline) in lines.into_iter().enumerate() {
+                            if widx > 0 {
+                                if let Some(first) = wline.spans.first_mut() {
+                                    first.style =
+                                        Style::default().fg(theme.muted).bg(theme.code_bg);
+                                }
+                            }
+                            let plain = line_plain_text(&wline);
+                            rows.push(VisualRow {
+                                line: highlight_search(wline, query_lower.as_deref(), theme),
+                                source_line: src_line + offset + 1,
+                                block_index: block_idx,
+                                kind: VisualRowKind::Normal,
+                                links: Vec::new(),
+                                link_spans: Vec::new(),
+                                plain_text: plain,
+                            });
+                        }
                     }
-                    let footer = "└".to_string() + &"─".repeat(max_w.saturating_sub(2).min(72));
+                    let footer = "└".to_string() + &"─".repeat(max_w.saturating_sub(2));
                     rows.push(VisualRow {
                         line: Line::from(Span::styled(
                             footer,
@@ -1019,6 +1130,8 @@ link_spans: Vec::new(),
                     alignments,
                     header,
                     rows: trows,
+                    header_runs,
+                    rows_runs,
                     ..
                 } => {
                     let cols = header
@@ -1034,22 +1147,72 @@ link_spans: Vec::new(),
                         }
                     }
 
-                    let format_row = |cells: &[String]| -> String {
-                        let mut out = String::from("│");
+                    let format_row_styled = |cells: &[String],
+                                             cell_runs: &[Vec<StyledRun>],
+                                             base_style: Style|
+                     -> (Line<'static>, String, Vec<String>, Vec<LinkSpan>) {
+                        let mut spans = vec![Span::styled("│", Style::default().fg(theme.border))];
+                        let mut plain = String::from("│");
+                        let mut links = Vec::new();
+                        let mut link_spans = Vec::new();
+                        let mut col = 1usize;
+
                         for (i, w) in widths.iter().enumerate() {
                             let val = cells.get(i).map(String::as_str).unwrap_or("");
+                            let val_w = val.chars().count();
+                            let pad = w.saturating_sub(val_w);
                             let align = alignments.get(i).copied().unwrap_or(Alignment::None);
-                            out.push(' ');
-                            match align {
-                                Alignment::Right => out.push_str(&format!("{val:>w$}")),
-                                Alignment::Center => out.push_str(&format!("{val:^w$}")),
-                                Alignment::Left | Alignment::None => {
-                                    out.push_str(&format!("{val:<w$}"))
+                            let (left_pad, right_pad) = match align {
+                                Alignment::Right => (pad, 0),
+                                Alignment::Center => (pad / 2, pad - pad / 2),
+                                Alignment::Left | Alignment::None => (0, pad),
+                            };
+
+                            let lead = " ".repeat(1 + left_pad);
+                            spans.push(Span::styled(lead.clone(), base_style));
+                            plain.push_str(&lead);
+                            col += 1 + left_pad;
+
+                            if let Some(runs) = cell_runs.get(i) {
+                                let expanded = expand_inline_links(runs);
+                                for run in expanded {
+                                    let len = run.text.chars().count();
+                                    let style = if let Some(ref url) = run.link {
+                                        if !links.contains(url) {
+                                            links.push(url.clone());
+                                        }
+                                        link_spans.push(LinkSpan {
+                                            start_col: col,
+                                            end_col: col + len,
+                                            target: url.clone(),
+                                        });
+                                        base_style
+                                            .fg(theme.link)
+                                            .add_modifier(Modifier::UNDERLINED)
+                                    } else {
+                                        base_style
+                                    };
+                                    plain.push_str(&run.text);
+                                    spans.push(Span::styled(run.text, style));
+                                    col += len;
                                 }
+                            } else {
+                                plain.push_str(val);
+                                spans.push(Span::styled(val.to_string(), base_style));
+                                col += val_w;
                             }
-                            out.push_str(" │");
+
+                            let trail = format!("{} │", " ".repeat(right_pad));
+                            let trail_w = right_pad + 2;
+                            plain.push_str(&trail);
+                            spans.push(Span::styled(
+                                " ".repeat(right_pad + 1),
+                                base_style,
+                            ));
+                            spans.push(Span::styled("│", Style::default().fg(theme.border)));
+                            col += trail_w;
                         }
-                        out
+                        (Line::from(spans), plain, links, link_spans)
                     };
 
                     let sep = |left: char, mid: char, right: char| -> String {
@@ -1074,28 +1237,23 @@ link_spans: Vec::new(),
                         block_index: block_idx,
                         kind: VisualRowKind::Normal,
                         links: Vec::new(),
-link_spans: Vec::new(),
+                        link_spans: Vec::new(),
                         plain_text: String::new(),
                     });
                     if !header.is_empty() {
-                        let hline = format_row(header);
+                        let hstyle = Style::default()
+                            .fg(theme.accent)
+                            .add_modifier(Modifier::BOLD);
+                        let (hline, hplain, hlinks, hlink_spans) =
+                            format_row_styled(header, header_runs, hstyle);
                         rows.push(VisualRow {
-                            line: highlight_search(
-                                Line::from(Span::styled(
-                                    hline.clone(),
-                                    Style::default()
-                                        .fg(theme.accent)
-                                        .add_modifier(Modifier::BOLD),
-                                )),
-                                query_lower.as_deref(),
-                                theme,
-                            ),
+                            line: highlight_search(hline, query_lower.as_deref(), theme),
                             source_line: src_line,
                             block_index: block_idx,
                             kind: VisualRowKind::Normal,
-                            links: Vec::new(),
-link_spans: Vec::new(),
-                            plain_text: hline,
+                            links: hlinks,
+                            link_spans: hlink_spans,
+                            plain_text: hplain,
                         });
                         rows.push(VisualRow {
                             line: Line::from(Span::styled(
@@ -1106,27 +1264,22 @@ link_spans: Vec::new(),
                             block_index: block_idx,
                             kind: VisualRowKind::Normal,
                             links: Vec::new(),
-link_spans: Vec::new(),
+                            link_spans: Vec::new(),
                             plain_text: String::new(),
                         });
                     }
                     for (ridx, r) in trows.iter().enumerate() {
-                        let rline = format_row(r);
+                        let rruns = rows_runs.get(ridx).map(Vec::as_slice).unwrap_or(&[]);
+                        let (rline, rplain, rlinks, rlink_spans) =
+                            format_row_styled(r, rruns, Style::default().fg(theme.fg));
                         rows.push(VisualRow {
-                            line: highlight_search(
-                                Line::from(Span::styled(
-                                    rline.clone(),
-                                    Style::default().fg(theme.fg),
-                                )),
-                                query_lower.as_deref(),
-                                theme,
-                            ),
+                            line: highlight_search(rline, query_lower.as_deref(), theme),
                             source_line: src_line + ridx + 1,
                             block_index: block_idx,
                             kind: VisualRowKind::Normal,
-                            links: Vec::new(),
-link_spans: Vec::new(),
-                            plain_text: rline,
+                            links: rlinks,
+                            link_spans: rlink_spans,
+                            plain_text: rplain,
                         });
                     }
                     rows.push(VisualRow {
@@ -1138,7 +1291,7 @@ link_spans: Vec::new(),
                         block_index: block_idx,
                         kind: VisualRowKind::Normal,
                         links: Vec::new(),
-link_spans: Vec::new(),
+                        link_spans: Vec::new(),
                         plain_text: String::new(),
                     });
                 }
@@ -1232,8 +1385,27 @@ fn line_plain_text(line: &Line<'_>) -> String {
 
 /// Split inline runs to turn `[[wikilinks]]` and bare `http(s)://` URLs into clickable link runs.
 pub fn expand_inline_links(runs: &[StyledRun]) -> Vec<StyledRun> {
-    let mut out = Vec::with_capacity(runs.len());
+    // Merge adjacent plain runs with identical style because pulldown-cmark splits on punctuation (e.g. `[`).
+    let mut merged: Vec<StyledRun> = Vec::with_capacity(runs.len());
     for run in runs {
+        if let Some(prev) = merged.last_mut() {
+            if !prev.code
+                && !run.code
+                && prev.link.is_none()
+                && run.link.is_none()
+                && prev.bold == run.bold
+                && prev.italic == run.italic
+                && prev.strikethrough == run.strikethrough
+            {
+                prev.text.push_str(&run.text);
+                continue;
+            }
+        }
+        merged.push(run.clone());
+    }
+
+    let mut out = Vec::with_capacity(merged.len());
+    for run in &merged {
         if run.code || run.link.is_some() {
             out.push(run.clone());
             continue;
@@ -1688,12 +1860,101 @@ fn extract_frontmatter(raw: &str) -> Option<(Vec<String>, usize)> {
     Some((lines, header_len + after_marker))
 }
 
+/// Detect custom `[?] ` (pending) or `[/] ` (partial) task markers at the start of a list item.
+fn extract_custom_task_marker(runs: &mut Vec<StyledRun>) -> Option<char> {
+    let mut joined = String::new();
+    for r in runs.iter() {
+        if r.code || r.link.is_some() {
+            break;
+        }
+        joined.push_str(&r.text);
+        if joined.len() >= 4 {
+            break;
+        }
+    }
+    let marker = if joined.starts_with("[?] ") {
+        '?'
+    } else if joined.starts_with("[/] ") {
+        '/'
+    } else {
+        return None;
+    };
+    let mut to_strip = 4usize;
+    for r in runs.iter_mut() {
+        if to_strip == 0 {
+            break;
+        }
+        let len = r.text.len();
+        if len <= to_strip {
+            r.text.clear();
+            to_strip -= len;
+        } else {
+            r.text = r.text[to_strip..].to_string();
+            to_strip = 0;
+        }
+    }
+    runs.retain(|r| !r.text.is_empty());
+    Some(marker)
+}
+
+fn is_image_link(url: &str) -> bool {
+    let clean = url.split(['#', '?']).next().unwrap_or(url);
+    let ext = Path::new(clean)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    matches!(
+        ext.as_deref(),
+        Some("png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp")
+    )
+}
+
+/// Emit inline `DocBlock::Image` previews for local `[text](image.png)` links in a block.
+fn linked_image_blocks(
+    runs: &[StyledRun],
+    base_dir: Option<&Path>,
+    source_line: usize,
+) -> Vec<DocBlock> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for run in runs {
+        let Some(ref url) = run.link else {
+            continue;
+        };
+        if !is_image_link(url) || !seen.insert(url.clone()) {
+            continue;
+        }
+        if let Some(local_path) = resolve_local_image(base_dir, url) {
+            let alt = if run.text.trim().is_empty() {
+                "image".to_string()
+            } else {
+                run.text.trim().to_string()
+            };
+            out.push(DocBlock::Image {
+                alt,
+                url: url.clone(),
+                local_path: Some(local_path),
+                source_line,
+            });
+            out.push(DocBlock::Blank);
+        }
+    }
+    out
+}
+
 fn resolve_local_image(base_dir: Option<&Path>, url: &str) -> Option<PathBuf> {
     if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("data:") {
         return None;
     }
-    let clean = url.split('#').next().unwrap_or(url);
-    let path = Path::new(clean);
+    let trimmed = url
+        .trim()
+        .strip_prefix('<')
+        .and_then(|s| s.strip_suffix('>'))
+        .unwrap_or(url.trim());
+    let without_scheme = trimmed.strip_prefix("file://").unwrap_or(trimmed);
+    let clean = without_scheme.split('#').next().unwrap_or(without_scheme);
+    let decoded = crate::app::percent_decode(clean);
+    let path = Path::new(&decoded);
     if path.is_absolute() {
         Some(path.to_path_buf())
     } else {
@@ -1749,6 +2010,7 @@ mod tests {
             &[],
             &mut cache,
             true,
+            true,
         );
         assert!(scaled[0].plain_text.contains("Title"));
         assert!(!scaled[0].plain_text.contains('#'));
@@ -1764,6 +2026,7 @@ mod tests {
             None,
             &[],
             &mut cache,
+            true,
             true,
         );
         assert!(fallback[0].plain_text.contains("# Title"));
@@ -1848,6 +2111,7 @@ mod tests {
             &[],
             &mut cache,
             true,
+            true,
         );
         assert!(with_nums.iter().any(|r| r.plain_text.contains("│ 1 │")));
 
@@ -1863,7 +2127,154 @@ mod tests {
             &[],
             &mut cache,
             false,
+            true,
         );
         assert!(no_nums.iter().all(|r| !r.plain_text.contains("│ 1 │")));
+    }
+
+    #[test]
+    fn table_preserves_markdown_links_and_spans() {
+        let doc = ParsedDocument::parse(
+            PathBuf::from("t.md"),
+            "| Name | Target |\n| --- | --- |\n| Docs | [Guide](./guide.md) |\n".to_string(),
+        );
+        let theme = Theme::catppuccin_mocha();
+        let scales = KittyConfig::default().heading_scales;
+        let mut cache = HashMap::new();
+        let rows = doc.render_visual_rows(
+            &theme,
+            &HashSet::new(),
+            &scales,
+            false,
+            false,
+            0,
+            80,
+            None,
+            &[],
+            &mut cache,
+            false,
+            true,
+        );
+        let link_row = rows
+            .iter()
+            .find(|r| r.plain_text.contains("Guide"))
+            .expect("table row rendered");
+        assert_eq!(link_row.links, vec!["./guide.md"]);
+        assert_eq!(link_row.link_spans.len(), 1);
+        assert_eq!(link_row.link_spans[0].target, "./guide.md");
+    }
+
+    #[test]
+    fn expand_inline_links_merges_split_wikilink_runs() {
+        let mk = |t: &str| StyledRun {
+            text: t.to_string(),
+            bold: false,
+            italic: false,
+            strikethrough: false,
+            code: false,
+            link: None,
+        };
+        let runs = vec![
+            mk("Read "),
+            mk("["),
+            mk("["),
+            mk("notes/amet|Amet Note"),
+            mk("]"),
+            mk("]"),
+            mk(" now."),
+        ];
+        let expanded = expand_inline_links(&runs);
+        let links: Vec<(&str, &str)> = expanded
+            .iter()
+            .filter_map(|r| Some((r.text.as_str(), r.link.as_deref()?)))
+            .collect();
+        assert_eq!(links, vec![("Amet Note", "wikilink:notes/amet")]);
+    }
+
+    #[test]
+    fn resolve_local_image_handles_file_scheme_and_percent_encoding() {
+        let base = Path::new("/tmp/docs");
+        assert_eq!(
+            resolve_local_image(Some(base), "img/my%20pic.png"),
+            Some(PathBuf::from("/tmp/docs/img/my pic.png"))
+        );
+        assert_eq!(
+            resolve_local_image(Some(base), "file:///tmp/abs%20img.png"),
+            Some(PathBuf::from("/tmp/abs img.png"))
+        );
+        assert_eq!(
+            resolve_local_image(Some(base), "<img/with space.png>"),
+            Some(PathBuf::from("/tmp/docs/img/with space.png"))
+        );
+        assert_eq!(resolve_local_image(Some(base), "https://example.com/a.png"), None);
+    }
+
+    #[test]
+    fn code_block_wraps_long_lines_when_enabled() {
+        let long = "let x = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\";";
+        let doc = ParsedDocument::parse(
+            PathBuf::from("t.md"),
+            format!("```rust\n{long}\n```\n"),
+        );
+        let theme = Theme::catppuccin_mocha();
+        let scales = KittyConfig::default().heading_scales;
+        let mut cache = HashMap::new();
+
+        let wrapped = doc.render_visual_rows(
+            &theme, &HashSet::new(), &scales, false, false, 0, 40, None, &[], &mut cache, true, true,
+        );
+        let unwrapped = doc.render_visual_rows(
+            &theme, &HashSet::new(), &scales, false, false, 0, 40, None, &[], &mut cache, true, false,
+        );
+        assert!(wrapped.len() > unwrapped.len());
+        let cont = wrapped
+            .iter()
+            .find(|r| r.plain_text.starts_with("│   │ "))
+            .expect("wrapped continuation line keeps gutter");
+        assert_eq!(cont.line.spans[0].style.bg, Some(theme.code_bg));
+    }
+
+    #[test]
+    fn custom_task_markers_parse_pending_and_partial() {
+        let doc = ParsedDocument::parse(
+            PathBuf::from("tasks.md"),
+            "- [ ] undone\n- [x] done\n- [?] pending\n- [/] partial\n".to_string(),
+        );
+        let states: Vec<char> = doc
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                DocBlock::ListItem { task: Some(c), .. } => Some(*c),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(states, vec![' ', 'x', '?', '/']);
+    }
+
+    #[test]
+    fn linked_image_emits_inline_preview_block() {
+        let doc = ParsedDocument::parse(
+            PathBuf::from("/tmp/docs/index.md"),
+            "See [Sample Image](assets/demo.png) for details.\n\n\
+             > Quoted [Quote Image](assets/quote.jpg)\n\n\
+             | Col |\n| --- |\n| [Table Image](assets/table.webp) |\n"
+                .to_string(),
+        );
+        let imgs: Vec<(&str, &str)> = doc
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                DocBlock::Image { alt, url, .. } => Some((alt.as_str(), url.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            imgs,
+            vec![
+                ("Sample Image", "assets/demo.png"),
+                ("Quote Image", "assets/quote.jpg"),
+                ("Table Image", "assets/table.webp"),
+            ]
+        );
     }
 }

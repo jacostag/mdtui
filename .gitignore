@@ -3,3 +3,17 @@ dist/
 *.swp
 *.swo
 .DS_Store
+.agents/mcp_config.json
+.agents/context-mode.json
+.agents/*.local.*
+  
+graphify-out/
+*.graphify.json
+  
+*~
+  
+openspec/
+  
+BOOTSTRAP.md
+AGENTS.md
+.cargo/config.toml

@@ -9,6 +9,9 @@ reading_padding = 2
 # Maximum centered reading column width in characters (0 disables centering)
 max_reading_width = 96
 show_code_line_numbers = true
+wrap_lines = true
+remember_file_position = true
+tasks_view_enabled = true
 search_preview = true
 
 [statusbar]
@@ -53,3 +56,37 @@ heading_scales = [
 # "American" | "British" | "Canadian" | "Australian"
 dialect = "American"
 # user_dictionary = "~/.config/mdtui/dictionary.txt"
+
+[keybindings]
+# Labels shown dynamically in the `?` help overlay (defaults shown below)
+# quit = "q"
+# help = "?"
+# toggle_sidebar = "Ctrl+b / SPC e"
+toggle_outline = "fo / go"
+# toggle_dotfiles = "."
+# find_files = "ff"
+# live_grep = "fg"
+# recent_files = "fr"
+# tasks_view = "ft / SPC x"
+# search_in_file = "/"
+# next_match = "n"
+# prev_match = "N"
+# toggle_search_scope = "Tab / Ctrl+s"
+# fold_toggle = "za"
+# fold_all = "zM"
+# unfold_all = "zR"
+# fold_level_prefix = "z1..z4"
+# toggle_harper = "SPC g"
+# open_editor = "e"
+# yank_section = "Y"
+# theme_picker = "SPC t"
+# history_back = "Ctrl+o"
+# history_forward = "Ctrl+p / Ctrl+i"
+# top = "gg"
+# bottom = "G"
+# link_hints = "fl"
+# next_header = "]]"
+# prev_header = "[["
+# center_cursor = "zz"
+# scroll_viewport_down = "Ctrl+e"
+# scroll_viewport_up = "Ctrl+y"

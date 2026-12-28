@@ -10,7 +10,7 @@ mod ui;
 mod watcher;
 
 use std::fs;
-use std::io::{self, IsTerminal, Read};
+use std::io::{self, IsTerminal, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
@@ -240,13 +240,25 @@ fn run_event_loop(
     app: &mut App,
 ) -> Result<()> {
     let mut dirty = true;
+    let mut prev_osc66: Vec<(u16, u16, u16, String)> = Vec::new();
+    let mut prev_scroll = app.scroll;
+    let mut prev_active_row = app.active_row;
     loop {
         if app.tick() {
             dirty = true;
         }
 
         if dirty {
-            if app.needs_terminal_clear {
+            let sync = app.kitty.text_sizing || app.kitty.images;
+            if sync {
+                let mut out = io::stdout().lock();
+                let _ = out.write_all(b"\x1b[?2026h");
+                let _ = out.flush();
+            }
+            if app.needs_terminal_clear
+                || (app.kitty.images && app.scroll != prev_scroll)
+                || (sync && app.active_row != prev_active_row)
+            {
                 let _ = kitty::clear_graphics(app.kitty.images);
                 terminal.clear()?;
                 app.needs_terminal_clear = false;
@@ -255,8 +267,27 @@ fn run_event_loop(
             terminal.draw(|frame| {
                 osc66_overlays = ui::render(frame, app);
             })?;
+            let next_osc66: Vec<(u16, u16, u16, String)> = osc66_overlays
+                .iter()
+                .map(|o| (o.col, o.row, o.max_cols, o.text.clone()))
+                .collect();
+            // If OSC 66 placements moved or disappeared, clear once so no scaled glyphs linger.
+            if !prev_osc66.is_empty() && next_osc66 != prev_osc66 {
+                terminal.clear()?;
+                terminal.draw(|frame| {
+                    osc66_overlays = ui::render(frame, app);
+                })?;
+            }
             // Emit deferred Kitty OSC 66 text-sizing sequences after Ratatui flushes its grid.
             let _ = kitty::flush_osc66_overlays(&osc66_overlays);
+            if sync {
+                let mut out = io::stdout().lock();
+                let _ = out.write_all(b"\x1b[?2026l");
+                let _ = out.flush();
+            }
+            prev_osc66 = next_osc66;
+            prev_scroll = app.scroll;
+            prev_active_row = app.active_row;
             dirty = false;
         }
 
@@ -270,14 +301,21 @@ fn run_event_loop(
                             launch_editor_suspended(terminal, app, &path, line)?;
                         }
                     }
+                    if let Some((path, line)) = app.pending_editor.take() {
+                        launch_editor_suspended(terminal, app, &path, line)?;
+                    }
                     dirty = true;
                 }
                 Event::Mouse(mouse) => {
                     if app.handle_mouse(mouse) {
+                        if let Some((path, line)) = app.pending_editor.take() {
+                            launch_editor_suspended(terminal, app, &path, line)?;
+                        }
                         dirty = true;
                     }
                 }
                 Event::Resize(_, _) => {
+                    app.needs_terminal_clear = true;
                     dirty = true;
                 }
                 _ => {}

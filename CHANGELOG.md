@@ -2,6 +2,35 @@
 
 All noticeable changes to **Mdtui** are summarized here in plain English.
 
+## [v0.4.0] - 2026-12-28
+- **Virtual Tasks View (`ft` / `SPC x`)**: Browse all tasks across the current folder and subdirectories in one modal, filter by `All` / `Open` / `Done` (`f`), jump to any task's source file and line (`o`), toggle done/undone (`Enter`), or cycle all four states (`Tab`) directly in the original Markdown files. Configurable with `tasks_view_enabled = true`.
+- **4-state task checkboxes**: Support for undone (`[ ]`), done (`[x]`), pending (`[?]`), and partial (`[/]`) tasks, toggleable directly from the main viewer and saved to disk.
+- **Navigation & pane fixes**:
+  - `Tab` / `Shift+Tab` now cycles through all open panes (Sidebar, Viewer, Outline).
+  - `Ctrl+h` / `Ctrl+l` switches panes left and right; `l` in the sidebar opens files while keeping the sidebar open (`Enter` autocloses).
+  - Added `H` / `M` / `L` to jump cursor to the top, middle, or bottom of the screen, and `SPC SPC` to jump to the next heading.
+  - Added `Ctrl+p` for jump forward alongside `Ctrl+i` (fixing terminals where `Ctrl+i` equals `Tab`).
+  - Jump history (`Ctrl+o` / `Ctrl+p`) now remembers exact file and line/cursor positions for same-file anchors, code blocks, and cross-folder jumps.
+  - Added `remember_file_position = true` to restore last scroll/cursor positions when reopening files.
+  - Opening a single Markdown file directly hides the file explorer sidebar by default.
+  - Outline no longer resets to the top while scrolling between headings.
+- **Links & images**:
+  - Regular Markdown links inside tables now highlight and activate properly.
+  - Relative `[[../path/to/note]]` wikilinks, split `[[wikilinks]]`, `file://` URLs, angle-bracket `<paths with spaces>`, `%20` percent-encoding, and case-insensitive fallbacks now resolve cleanly.
+  - Non-Markdown text/code links open in your configured `$EDITOR`; PDFs/images/binaries open via `xdg-open`.
+  - `fl` link hints now also target document headings and stay legible over scaled Kitty headings.
+  - Local `[text](image.png)` links render inline image previews in paragraphs, lists, blockquotes, and tables.
+  - Better image fallback when terminal protocol detection fails.
+- **Rendering & polish**:
+  - Matching background color across Sidebar, Viewer, and Outline, plus synchronized Kitty updates to prevent artifacts when toggling panes or moving around.
+  - Literal `#` hashes are now hidden on H4–H6 headings in Kitty mode.
+  - Added `wrap_lines = true` to wrap long lines inside fenced code blocks with aligned borders and continuation gutters.
+  - Removed the `y` (yank code block) shortcut (`Y` still yanks the current section).
+  - `fff` search (`ff` / `fg` / `fr`) now defaults to `DIR` scope.
+  - Documented `[keybindings]` defaults in `config.example.toml` and added an interactive `docs/` tutorial folder.
+  - Renamed the Yazi plugin directory to kebab-case `mdtui-yazi/` for `ya pkg` compatibility.
+  - Faster local builds (`mold` example config and dev dependency optimization) and tighter release binaries (`opt-level = 3`, `lto = "fat"`, `panic = "abort"`).
+
 ## v0.2.0 — 2026-12-27
 - Rounded borders across all panes and modals for a cleaner, sharper look.
 - Added horizontal reading padding and an optional centered max reading width (`max_reading_width = 96`).
