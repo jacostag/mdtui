@@ -14,6 +14,8 @@ pub struct Config {
     pub markdown_extensions: Vec<String>,
     pub show_dotfiles: bool,
     pub sidebar_open: bool,
+    /// Close the file explorer sidebar automatically after opening a file from it.
+    pub sidebar_autoclose: bool,
     pub sidebar_width: u16,
     pub outline_width: u16,
     /// Horizontal padding columns inside the Markdown viewer.
@@ -24,6 +26,8 @@ pub struct Config {
     pub show_code_line_numbers: bool,
     /// Show a live Markdown preview pane inside ff/fg search modals on wide terminals.
     pub search_preview: bool,
+    pub statusbar: StatusBarConfig,
+    pub cursor: CursorConfig,
     pub kitty: KittyConfig,
     pub editor: EditorConfig,
     pub harper: HarperConfig,
@@ -43,16 +47,73 @@ impl Default for Config {
             ],
             show_dotfiles: false,
             sidebar_open: true,
+            sidebar_autoclose: true,
             sidebar_width: 30,
             outline_width: 28,
             reading_padding: 2,
             max_reading_width: 96,
             show_code_line_numbers: true,
             search_preview: true,
+            statusbar: StatusBarConfig::default(),
+            cursor: CursorConfig::default(),
             kitty: KittyConfig::default(),
             editor: EditorConfig::default(),
             harper: HarperConfig::default(),
             keybindings: KeybindingsConfig::default(),
+        }
+    }
+}
+
+/// Customizable status bar segments for left and right sides.
+///
+/// Supported segment tokens: `"theme"`, `"stats"`, `"message"`, `"file"`,
+/// `"kitty"`, `"harper"`, `"position"`, `"percent"`, `"line"`,
+/// `"total_lines"`, `"line_total"`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StatusBarConfig {
+    pub left: Vec<String>,
+    pub right: Vec<String>,
+}
+
+impl Default for StatusBarConfig {
+    fn default() -> Self {
+        Self {
+            left: vec![
+                "theme".to_string(),
+                "stats".to_string(),
+                "message".to_string(),
+            ],
+            right: vec![
+                "kitty".to_string(),
+                "harper".to_string(),
+                "position".to_string(),
+            ],
+        }
+    }
+}
+
+/// Customizable active-line visual indicators inside the Markdown viewer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CursorConfig {
+    /// Show the left gutter indicator (`▍`) on the active line.
+    pub show_indicator: bool,
+    /// Apply a subtle tinted background across the active line.
+    pub highlight_line: bool,
+    /// Place the terminal cursor on the active line.
+    pub show_cursor: bool,
+    /// Optional hex color override (e.g. `"#313244"`) for `highlight_line`.
+    pub highlight_color: Option<String>,
+}
+
+impl Default for CursorConfig {
+    fn default() -> Self {
+        Self {
+            show_indicator: true,
+            highlight_line: true,
+            show_cursor: false,
+            highlight_color: None,
         }
     }
 }
@@ -186,6 +247,12 @@ pub struct KeybindingsConfig {
     pub history_forward: String,
     pub top: String,
     pub bottom: String,
+    pub link_hints: String,
+    pub next_header: String,
+    pub prev_header: String,
+    pub center_cursor: String,
+    pub scroll_viewport_down: String,
+    pub scroll_viewport_up: String,
 }
 
 impl Default for KeybindingsConfig {
@@ -216,6 +283,12 @@ impl Default for KeybindingsConfig {
             history_forward: "Ctrl+i".to_string(),
             top: "gg".to_string(),
             bottom: "G".to_string(),
+            link_hints: "fl".to_string(),
+            next_header: "]]".to_string(),
+            prev_header: "[[".to_string(),
+            center_cursor: "zz".to_string(),
+            scroll_viewport_down: "Ctrl+e".to_string(),
+            scroll_viewport_up: "Ctrl+y".to_string(),
         }
     }
 }
@@ -323,10 +396,14 @@ impl Config {
     pub fn help_entries(&self) -> Vec<(String, &'static str)> {
         let kb = &self.keybindings;
         vec![
-            ("j/k, ↑/↓".into(), "Scroll down / up"),
+            ("j/k, ↑/↓".into(), "Move cursor down / up"),
+            (format!("{} / {}", kb.scroll_viewport_down, kb.scroll_viewport_up), "Scroll viewport down / up"),
             ("Ctrl+d / Ctrl+u".into(), "Half-page down / up"),
             (format!("{} / {}", kb.top, kb.bottom), "Jump to top / bottom"),
-            ("h/l, ←/→, Enter".into(), "Switch pane focus / follow .md link"),
+            (format!("{} / {}", kb.next_header, kb.prev_header), "Jump to next / previous header"),
+            (kb.center_cursor.clone(), "Center cursor on screen"),
+            ("h/l, ←/→, Enter".into(), "Switch pane focus / follow link"),
+            (kb.link_hints.clone(), "Show link hints (URL / md / wiki)"),
             (format!("{} / {}", kb.history_back, kb.history_forward), "Jump history back / forward"),
             (kb.toggle_sidebar.clone(), "Toggle file explorer sidebar"),
             (kb.toggle_outline.clone(), "Toggle document outline drawer"),

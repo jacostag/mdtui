@@ -256,22 +256,49 @@ fn render_viewer(frame: &mut Frame<'_>, area: Rect, app: &mut App) -> Vec<Osc66O
     let mut image_draws: Vec<(Rect, std::path::PathBuf)> = Vec::new();
     let show_modal = !matches!(app.overlay, Overlay::None);
 
+    let cursor_cfg = &app.config.cursor;
+    let active_bg = if cursor_cfg.highlight_line {
+        Some(
+            cursor_cfg
+                .highlight_color
+                .as_deref()
+                .and_then(crate::theme::parse_hex)
+                .unwrap_or(app.theme.selection_bg),
+        )
+    } else {
+        None
+    };
+    let mut cursor_pos: Option<(u16, u16)> = None;
+
     let mut visible_lines: Vec<Line<'static>> = Vec::with_capacity(visible_count);
     for (idx, row) in app.visual_rows[start..end].iter().enumerate() {
         let abs_idx = start + idx;
         let screen_row = inner.y + idx as u16;
         let is_active = abs_idx == app.active_row && app.active_pane == Pane::Viewer;
+        let row_bg = if is_active { active_bg } else { None };
+        let gutter_style = match row_bg {
+            Some(bg) => Style::default().fg(app.theme.accent).bg(bg),
+            None => Style::default().fg(app.theme.accent),
+        };
         let gutter_span = if gutter_w == 2 {
             match row.kind {
-                VisualRowKind::HeadingPad | VisualRowKind::ImagePlaceholder { .. } => {
-                    Span::raw("  ")
-                }
-                _ if is_active => Span::styled("▍ ", Style::default().fg(app.theme.accent)),
-                _ => Span::raw("  "),
+                VisualRowKind::HeadingPad | VisualRowKind::ImagePlaceholder { .. } => match row_bg {
+                    Some(bg) => Span::styled("  ", Style::default().bg(bg)),
+                    None => Span::raw("  "),
+                },
+                _ if is_active && cursor_cfg.show_indicator => Span::styled("▍ ", gutter_style),
+                _ => match row_bg {
+                    Some(bg) => Span::styled("  ", Style::default().bg(bg)),
+                    None => Span::raw("  "),
+                },
             }
         } else {
             Span::raw("")
         };
+
+        if is_active && cursor_cfg.show_cursor && !show_modal {
+            cursor_pos = Some((inner.x + gutter_w, screen_row));
+        }
 
         match &row.kind {
             VisualRowKind::Heading {
@@ -285,10 +312,14 @@ fn render_viewer(frame: &mut Frame<'_>, area: Rect, app: &mut App) -> Vec<Osc66O
                     text: text.clone(),
                     scale: *scale,
                     fg: app.theme.heading_color(*level),
-                    bg: app.theme.bg,
+                    bg: row_bg.unwrap_or(app.theme.bg),
                     bold: true,
                 });
-                visible_lines.push(Line::from(gutter_span));
+                let mut line = Line::from(gutter_span);
+                if let Some(bg) = row_bg {
+                    line = line.style(Style::default().bg(bg));
+                }
+                visible_lines.push(line);
             }
             VisualRowKind::ImagePlaceholder {
                 path: Some(img_path),
@@ -307,18 +338,36 @@ fn render_viewer(frame: &mut Frame<'_>, area: Rect, app: &mut App) -> Vec<Osc66O
                 visible_lines.push(Line::from(""));
             }
             _ => {
-                let mut spans = Vec::with_capacity(row.line.spans.len() + 1);
+                let mut spans = Vec::with_capacity(row.line.spans.len() + 2);
                 if gutter_w > 0 {
                     spans.push(gutter_span);
                 }
-                spans.extend(row.line.spans.iter().cloned());
-                visible_lines.push(Line::from(spans));
+                if let Some(bg) = row_bg {
+                    let mut used = gutter_w as usize;
+                    for sp in &row.line.spans {
+                        used += sp.content.chars().count();
+                        spans.push(Span::styled(sp.content.clone(), sp.style.bg(bg)));
+                    }
+                    if used < inner.width as usize {
+                        spans.push(Span::styled(
+                            " ".repeat(inner.width as usize - used),
+                            Style::default().bg(bg),
+                        ));
+                    }
+                    visible_lines.push(Line::from(spans).style(Style::default().bg(bg)));
+                } else {
+                    spans.extend(row.line.spans.iter().cloned());
+                    visible_lines.push(Line::from(spans));
+                }
             }
         }
     }
 
     let paragraph = Paragraph::new(visible_lines).style(Style::default().bg(app.theme.bg));
     frame.render_widget(paragraph, inner);
+    if let Some((cx, cy)) = cursor_pos {
+        frame.set_cursor_position((cx, cy));
+    }
 
     // Subtle vertical scrollbar on the viewer's right border when content exceeds viewport.
     if app.visual_rows.len() > visible_count {
@@ -339,6 +388,51 @@ fn render_viewer(frame: &mut Frame<'_>, area: Rect, app: &mut App) -> Vec<Osc66O
         if let Some(proto) = app.ensure_image_protocol(&path) {
             let widget = StatefulImage::default();
             frame.render_stateful_widget(widget, rect, proto);
+        }
+    }
+
+    // Overlay link hint badges (`fl`) directly on top of visible link targets.
+    if app.link_hints_active && !show_modal {
+        for hint in &app.link_hints {
+            if !app.link_hint_input.is_empty() && !hint.label.starts_with(&app.link_hint_input) {
+                continue;
+            }
+            if hint.row_index < start || hint.row_index >= end {
+                continue;
+            }
+            let screen_y = inner.y + (hint.row_index - start) as u16;
+            let screen_x = (inner.x + gutter_w).saturating_add(hint.col as u16);
+            let badge_w = hint.label.chars().count() as u16;
+            if screen_x + badge_w <= inner.x + inner.width && screen_y < inner.y + inner.height {
+                let badge_rect = Rect::new(screen_x, screen_y, badge_w, 1);
+                let mut spans = Vec::new();
+                if !app.link_hint_input.is_empty() && hint.label.len() > app.link_hint_input.len() {
+                    let (matched, rest) = hint.label.split_at(app.link_hint_input.len());
+                    spans.push(Span::styled(
+                        matched.to_string(),
+                        Style::default()
+                            .bg(app.theme.warning)
+                            .fg(app.theme.bg)
+                            .add_modifier(Modifier::BOLD),
+                    ));
+                    spans.push(Span::styled(
+                        rest.to_string(),
+                        Style::default()
+                            .bg(app.theme.accent)
+                            .fg(app.theme.bg)
+                            .add_modifier(Modifier::BOLD),
+                    ));
+                } else {
+                    spans.push(Span::styled(
+                        hint.label.clone(),
+                        Style::default()
+                            .bg(app.theme.accent)
+                            .fg(app.theme.bg)
+                            .add_modifier(Modifier::BOLD),
+                    ));
+                }
+                frame.render_widget(Paragraph::new(Line::from(spans)), badge_rect);
+            }
         }
     }
 
@@ -398,110 +492,175 @@ fn render_status_bar(frame: &mut Frame<'_>, area: Rect, app: &App) {
     let theme = &app.theme;
     let base_style = Style::default().bg(theme.status_bg).fg(theme.status_fg);
 
-    // Right-side fixed badges (always preserved on narrow terminals)
-    let kitty_badge = match (app.kitty.text_sizing, app.kitty.images) {
-        (true, true) => "OSC66+IMG",
-        (true, false) => "OSC66",
-        (false, true) => "IMG",
-        (false, false) => "TXT",
-    };
-
-    let mut err_count = 0usize;
-    let mut warn_count = 0usize;
-    for d in &app.diagnostics {
-        if d.is_error {
-            err_count += 1;
-        } else {
-            warn_count += 1;
-        }
-    }
-
-    let mut right_spans: Vec<Span<'static>> = Vec::new();
-    let mut right_w = 0usize;
-
-    let mut push_right = |text: String, style: Style| {
-        right_w += text.chars().count();
-        right_spans.push(Span::styled(text, style));
-    };
-
-    push_right(format!(" {kitty_badge} "), base_style.fg(theme.muted));
-    push_right("│".to_string(), base_style.fg(theme.border));
-
-    if app.harper_loading {
-        push_right(" harper… ".to_string(), base_style.fg(theme.muted));
-    } else if app.harper_enabled {
-        if err_count == 0 && warn_count == 0 {
-            push_right(" harper:✓ ".to_string(), base_style.fg(theme.task_done));
-        } else {
-            push_right(" ".to_string(), base_style);
-            if err_count > 0 {
-                push_right(
-                    format!("●{err_count}"),
-                    base_style
-                        .fg(theme.lint_error)
-                        .add_modifier(Modifier::BOLD),
-                );
-                if warn_count > 0 {
-                    push_right(" ".to_string(), base_style);
+    let build_segment = |token: &str, max_msg_w: usize| -> Option<Vec<Span<'static>>> {
+        match token.trim().to_ascii_lowercase().as_str() {
+            "theme" => Some(vec![Span::styled(
+                format!(" {} ", theme.display_name),
+                Style::default()
+                    .bg(theme.accent)
+                    .fg(theme.bg)
+                    .add_modifier(Modifier::BOLD),
+            )]),
+            "stats" => {
+                let stats_seg = app
+                    .doc
+                    .as_ref()
+                    .map(|d| format!(" {}w · {}m ", d.word_count, d.read_time_minutes))
+                    .unwrap_or_else(|| " 0w ".to_string());
+                Some(vec![Span::styled(stats_seg, base_style.fg(theme.fg))])
+            }
+            "file" => {
+                let name = app
+                    .doc
+                    .as_ref()
+                    .map(|d| search::relative_display(&app.root, &d.path))
+                    .unwrap_or_else(|| "no file".to_string());
+                Some(vec![Span::styled(
+                    format!(" {name} "),
+                    base_style.fg(theme.fg),
+                )])
+            }
+            "kitty" => {
+                let kitty_badge = match (app.kitty.text_sizing, app.kitty.images) {
+                    (true, true) => "OSC66+IMG",
+                    (true, false) => "OSC66",
+                    (false, true) => "IMG",
+                    (false, false) => "TXT",
+                };
+                Some(vec![Span::styled(
+                    format!(" {kitty_badge} "),
+                    base_style.fg(theme.muted),
+                )])
+            }
+            "harper" => {
+                let mut err_count = 0usize;
+                let mut warn_count = 0usize;
+                for d in &app.diagnostics {
+                    if d.is_error {
+                        err_count += 1;
+                    } else {
+                        warn_count += 1;
+                    }
+                }
+                if app.harper_loading {
+                    Some(vec![Span::styled(
+                        " harper… ".to_string(),
+                        base_style.fg(theme.muted),
+                    )])
+                } else if app.harper_enabled {
+                    if err_count == 0 && warn_count == 0 {
+                        Some(vec![Span::styled(
+                            " harper:✓ ".to_string(),
+                            base_style.fg(theme.task_done),
+                        )])
+                    } else {
+                        let mut v = vec![Span::styled(" ".to_string(), base_style)];
+                        if err_count > 0 {
+                            v.push(Span::styled(
+                                format!("●{err_count}"),
+                                base_style
+                                    .fg(theme.lint_error)
+                                    .add_modifier(Modifier::BOLD),
+                            ));
+                            if warn_count > 0 {
+                                v.push(Span::styled(" ".to_string(), base_style));
+                            }
+                        }
+                        if warn_count > 0 {
+                            v.push(Span::styled(
+                                format!("▲{warn_count}"),
+                                base_style
+                                    .fg(theme.lint_warn)
+                                    .add_modifier(Modifier::BOLD),
+                            ));
+                        }
+                        v.push(Span::styled(" ".to_string(), base_style));
+                        Some(v)
+                    }
+                } else {
+                    Some(vec![Span::styled(
+                        " harper:off ".to_string(),
+                        base_style.fg(theme.muted),
+                    )])
                 }
             }
-            if warn_count > 0 {
-                push_right(
-                    format!("▲{warn_count}"),
-                    base_style
-                        .fg(theme.lint_warn)
-                        .add_modifier(Modifier::BOLD),
-                );
+            "position" => Some(vec![Span::styled(
+                format!(
+                    " {}% · L{}/{} ",
+                    app.scroll_percent(),
+                    app.current_source_line(),
+                    app.total_source_lines()
+                ),
+                base_style.fg(theme.accent).add_modifier(Modifier::BOLD),
+            )]),
+            "percent" => Some(vec![Span::styled(
+                format!(" {}% ", app.scroll_percent()),
+                base_style.fg(theme.accent).add_modifier(Modifier::BOLD),
+            )]),
+            "line" => Some(vec![Span::styled(
+                format!(" L{} ", app.current_source_line()),
+                base_style.fg(theme.accent).add_modifier(Modifier::BOLD),
+            )]),
+            "total_lines" => Some(vec![Span::styled(
+                format!(" {}L ", app.total_source_lines()),
+                base_style.fg(theme.muted),
+            )]),
+            "line_total" => Some(vec![Span::styled(
+                format!(" L{}/{} ", app.current_source_line(), app.total_source_lines()),
+                base_style.fg(theme.accent).add_modifier(Modifier::BOLD),
+            )]),
+            "message" => {
+                let msg = truncate_to_width(&app.status_message, max_msg_w);
+                Some(vec![Span::styled(format!(" {msg}"), base_style)])
             }
-            push_right(" ".to_string(), base_style);
+            _ => None,
         }
-    } else {
-        push_right(" harper:off ".to_string(), base_style.fg(theme.muted));
-    }
+    };
 
-    push_right("│".to_string(), base_style.fg(theme.border));
-    let pos_text = format!(
-        " {}% · L{} ",
-        app.scroll_percent(),
-        app.current_source_line()
+    let join_segments = |tokens: &[String], max_msg_w: usize, show_pending: bool| -> Vec<Span<'static>> {
+        let mut out: Vec<Span<'static>> = Vec::new();
+        for token in tokens {
+            let Some(seg) = build_segment(token, max_msg_w) else {
+                continue;
+            };
+            if !out.is_empty() && token.trim() != "theme" {
+                out.push(Span::styled("│", base_style.fg(theme.border)));
+            }
+            out.extend(seg);
+        }
+        if show_pending {
+            if let Some(c) = app.pending_key {
+                out.push(Span::styled(
+                    format!(" [{c}]"),
+                    base_style.fg(theme.accent).add_modifier(Modifier::BOLD),
+                ));
+            }
+        }
+        out
+    };
+
+    let right_spans = join_segments(&app.config.statusbar.right, 24, false);
+    let right_w: usize = right_spans.iter().map(|s| s.content.chars().count()).sum();
+
+    // Measure non-message left segments to compute remaining budget for truncatable `message`.
+    let fixed_left_spans = join_segments(
+        &app.config
+            .statusbar
+            .left
+            .iter()
+            .filter(|t| t.trim() != "message")
+            .cloned()
+            .collect::<Vec<_>>(),
+        0,
+        true,
     );
-    push_right(pos_text, base_style.fg(theme.accent).add_modifier(Modifier::BOLD));
+    let fixed_left_w: usize = fixed_left_spans
+        .iter()
+        .map(|s| s.content.chars().count())
+        .sum();
+    let max_msg_w = (area.width as usize).saturating_sub(fixed_left_w + right_w + 3);
 
-    // Left-side segments: theme pill + stats + truncatable status_message
-    let theme_pill = format!(" {} ", theme.display_name);
-    let stats_seg = app
-        .doc
-        .as_ref()
-        .map(|d| format!(" {}w · {}m ", d.word_count, d.read_time_minutes))
-        .unwrap_or_else(|| " 0w ".to_string());
-    let pending = app
-        .pending_key
-        .map(|c| format!(" [{c}]"))
-        .unwrap_or_default();
-
-    let fixed_left_w = theme_pill.chars().count() + 1 + stats_seg.chars().count() + 1 + pending.chars().count();
-    let max_msg_w = (area.width as usize).saturating_sub(fixed_left_w + right_w + 1);
-    let msg = truncate_to_width(&app.status_message, max_msg_w);
-
-    let mut spans: Vec<Span<'static>> = vec![
-        Span::styled(
-            theme_pill,
-            Style::default()
-                .bg(theme.accent)
-                .fg(theme.bg)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(stats_seg, base_style.fg(theme.fg)),
-        Span::styled("│", base_style.fg(theme.border)),
-        Span::styled(format!(" {msg}"), base_style),
-    ];
-    if !pending.is_empty() {
-        spans.push(Span::styled(
-            pending,
-            base_style.fg(theme.accent).add_modifier(Modifier::BOLD),
-        ));
-    }
-
+    let mut spans = join_segments(&app.config.statusbar.left, max_msg_w, true);
     let used_left: usize = spans.iter().map(|s| s.content.chars().count()).sum();
     let pad = (area.width as usize).saturating_sub(used_left + right_w);
     if pad > 0 {
@@ -632,6 +791,7 @@ fn render_overlay(frame: &mut Frame<'_>, area: Rect, app: &App) {
             frame.render_stateful_widget(list, list_area, &mut state);
 
             if let Some(p_area) = preview_area {
+                frame.render_widget(Clear, p_area);
                 let (p_title, p_lines) = match &app.search_preview_cache {
                     Some((path, _, lines)) => (
                         format!(" {} ", search::relative_display(&app.root, path)),

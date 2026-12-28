@@ -2,6 +2,7 @@ theme = "catppuccin-mocha"
 markdown_extensions = ["md", "markdown", "mdx", "mkd"]
 show_dotfiles = false
 sidebar_open = true
+sidebar_autoclose = true
 sidebar_width = 30
 outline_width = 28
 reading_padding = 2
@@ -9,6 +10,19 @@ reading_padding = 2
 max_reading_width = 96
 show_code_line_numbers = true
 search_preview = true
+
+[statusbar]
+# Supported tokens: theme, stats, message, file, kitty, harper, position, percent, line, total_lines, line_total
+left = ["theme", "stats", "message"]
+right = ["kitty", "harper", "position"]
+
+[cursor]
+# Active-line visual indicators in the viewer
+show_indicator = true
+highlight_line = true
+show_cursor = false
+# Optional hex color override for highlight_line (defaults to theme selection_bg)
+# highlight_color = "#313244"
 
 [theme_overrides]
 # h1 = "#f38ba8"
