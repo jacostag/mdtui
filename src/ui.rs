@@ -134,7 +134,7 @@ fn render_sidebar(frame: &mut Frame<'_>, area: Rect, app: &App) {
                 .borders(Borders::ALL)
                 .border_type(BorderType::Rounded)
                 .border_style(Style::default().fg(border_color))
-                .style(Style::default().bg(app.theme.bg_alt))
+                .style(Style::default().bg(app.theme.bg))
                 .title(Span::styled(title, Style::default().fg(app.theme.accent))),
         )
         .highlight_style(
@@ -183,7 +183,7 @@ fn render_outline(frame: &mut Frame<'_>, area: Rect, app: &App) {
                 .borders(Borders::ALL)
                 .border_type(BorderType::Rounded)
                 .border_style(Style::default().fg(border_color))
-                .style(Style::default().bg(app.theme.bg_alt))
+                .style(Style::default().bg(app.theme.bg))
                 .title(Span::styled(
                     " Outline ",
                     Style::default().fg(app.theme.accent),
@@ -300,10 +300,17 @@ fn render_viewer(frame: &mut Frame<'_>, area: Rect, app: &mut App) -> Vec<Osc66O
             cursor_pos = Some((inner.x + gutter_w, screen_row));
         }
 
+        let row_has_active_hint = app.link_hints_active
+            && app.link_hints.iter().any(|h| {
+                h.row_index == abs_idx
+                    && (app.link_hint_input.is_empty()
+                        || h.label.starts_with(&app.link_hint_input))
+            });
+
         match &row.kind {
             VisualRowKind::Heading {
                 level, text, scale, ..
-            } if !show_modal && app.kitty.text_sizing && scale.scale > 1 => {
+            } if !show_modal && !row_has_active_hint && app.kitty.text_sizing && scale.scale > 1 => {
                 // Leave the Ratatui cells blank on the scaled row; OSC 66 draws on top.
                 osc66_overlays.push(Osc66Overlay {
                     col: inner.x + gutter_w,
@@ -844,6 +851,75 @@ fn render_overlay(frame: &mut Frame<'_>, area: Rect, app: &App) {
                         .title_bottom(
                             Line::from(Span::styled(
                                 " j/k/↑↓ preview · Enter save · Esc close ",
+                                Style::default().fg(theme.muted),
+                            ))
+                            .centered(),
+                        ),
+                )
+                .highlight_style(
+                    Style::default()
+                        .bg(theme.selection_bg)
+                        .fg(theme.selection_fg)
+                        .add_modifier(Modifier::BOLD),
+                );
+            frame.render_stateful_widget(list, popup, &mut state);
+        }
+        Overlay::Tasks {
+            filter,
+            items,
+            selected,
+        } => {
+            let popup = centered_rect(82, 74, area);
+            frame.render_widget(Clear, popup);
+            let visible: Vec<&crate::app::TaskEntry> = items
+                .iter()
+                .filter(|t| filter.matches(t.state))
+                .collect();
+            let list_items: Vec<ListItem<'_>> = if visible.is_empty() {
+                vec![ListItem::new(Line::from(Span::styled(
+                    "  No matching tasks in current directory.",
+                    Style::default().fg(theme.muted),
+                )))]
+            } else {
+                visible
+                    .iter()
+                    .map(|t| {
+                        let (badge, badge_color) = match t.state {
+                            'x' => ("[✓] ", theme.task_done),
+                            '?' => ("[?] ", theme.warning),
+                            '/' => ("[/] ", theme.accent),
+                            _ => ("[ ] ", theme.list_marker),
+                        };
+                        let loc = format!("  {}:{}", t.display, t.line);
+                        ListItem::new(Line::from(vec![
+                            Span::styled(
+                                badge,
+                                Style::default()
+                                    .fg(badge_color)
+                                    .add_modifier(Modifier::BOLD),
+                            ),
+                            Span::styled(t.text.clone(), Style::default().fg(theme.fg)),
+                            Span::styled(loc, Style::default().fg(theme.muted)),
+                        ]))
+                    })
+                    .collect()
+            };
+            let mut state = ListState::default();
+            if !visible.is_empty() {
+                state.select(Some((*selected).min(visible.len() - 1)));
+            }
+            let title = format!(" Tasks [{}] ({}) ", filter.label(), visible.len());
+            let list = List::new(list_items)
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .border_type(BorderType::Rounded)
+                        .border_style(Style::default().fg(theme.border_focused))
+                        .style(Style::default().bg(theme.bg_alt))
+                        .title(title)
+                        .title_bottom(
+                            Line::from(Span::styled(
+                                " j/k move · Enter toggle · Tab cycle · f filter · o open · Esc close ",
                                 Style::default().fg(theme.muted),
                             ))
                             .centered(),
