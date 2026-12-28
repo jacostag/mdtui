@@ -115,15 +115,15 @@ alias mdless='mdtui --external-pager'
 alias mdp='mdtui -p'
 ```
 
-## Yazi Previewer Plugin (`mdtui.yazi`)
+## Yazi Previewer Plugin (`mdtui-yazi`)
 
 Use Mdtui's renderer inside [Yazi](https://github.com/sxyazi/yazi)'s right-hand preview pane (with first-local-image preview via `ya.image_show()` and automatic fallback to Yazi's built-in `code` previewer):
 
 ```bash
-ya pkg add jacostag/mdtui:mdtui.yazi
+ya pkg add jacostag/mdtui:mdtui-yazi
 ```
 
-See [`mdtui.yazi/README.md`](mdtui.yazi/README.md) for `yazi.toml` setup and optional theme override instructions. You can also use `mdtui --preview README.md --width 80` directly in pipes or scripts.
+See [`mdtui-yazi/README.md`](mdtui-yazi/README.md) for `yazi.toml` setup and optional theme override instructions. You can also use `mdtui --preview README.md --width 80` directly in pipes or scripts.
 
 ## Build from Source
 
@@ -183,21 +183,24 @@ Copy [`config.example.toml`](config.example.toml) to `~/.config/mdtui/config.tom
 | Move cursor down / up | `j`/`k` (or `↓`/`↑`) |
 | Scroll viewport down / up | `Ctrl+e` / `Ctrl+y` |
 | Half-page scroll / top / bottom | `Ctrl+d`/`Ctrl+u`, `gg`/`G` |
-| Next / previous header | `]]` / `[[` |
+| Next / previous header | `]]` / `[[` (`SPC SPC` next) |
 | Center cursor on screen | `zz` |
-| Switch pane focus / follow link | `h`/`l` (or `←`/`→`), `Enter`, or click |
-| Link hints (URL / `.md` / `[[wikilink]]`) | `fl` |
-| Jump history back / forward | `Ctrl+o` / `Ctrl+i` |
-| Toggle file explorer sidebar | `Ctrl+b` / `SPC e` |
-| Toggle document outline | `t` / `go` |
+| Move cursor to top / middle / bottom | `H` / `M` / `L` |
+| Switch pane focus left / right | `Ctrl+h` / `Ctrl+l` |
+| Follow link / toggle heading fold | `Enter` or click |
+| Link & heading hints (URL / `.md` / `[[wikilink]]`) | `fl` |
+| Jump history back / forward | `Ctrl+o` / `Ctrl+p` (`Ctrl+i`) |
+| Toggle file explorer sidebar | `Ctrl+b` / `SPC e` (`l` keeps open, `Enter` autoclose) |
+| Toggle document outline | `t` / `go` (`Ctrl+l` focus, `Enter` jump) |
 | Toggle dotfiles in explorer | `.` |
 | Fold section / all / unfold / level | `za` / `zM` / `zR` / `z1`–`z4` |
 | Fuzzy find files / grep / recent (`fff`) | `ff` / `fg` / `fr` |
+| Virtual tasks view (current dir + subdirs) | `ft` / `SPC x` |
 | Search in file / next / previous | `/` / `n` / `N` |
 | Toggle search scope (DIR ↔ ROOT) | `Tab` / `Ctrl+s` |
 | Toggle Harper diagnostics & quick-fix | `SPC g` |
 | Open in editor at current line | `e` |
-| Yank code block / section to clipboard | `y` / `Y` |
+| Yank current section to clipboard | `Y` |
 | Live theme picker | `SPC t` |
 | Help overlay / quit | `?` / `q` |
 

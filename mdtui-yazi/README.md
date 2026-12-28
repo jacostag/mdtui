@@ -1,4 +1,4 @@
-# mdtui.yazi
+# mdtui-yazi
 
 A [Yazi](https://github.com/sxyazi/yazi) previewer plugin that renders Markdown files in Yazi's right-hand preview pane using **`mdtui --preview`**.
 
@@ -19,12 +19,12 @@ A [Yazi](https://github.com/sxyazi/yazi) previewer plugin that renders Markdown 
 ### Option 1: Symlink from a local clone
 ```bash
 git clone https://github.com/jacostag/mdtui.git
-ln -s "$(pwd)/mdtui/mdtui.yazi" ~/.config/yazi/plugins/mdtui.yazi
+ln -s "$(pwd)/mdtui/mdtui-yazi" ~/.config/yazi/plugins/mdtui.yazi
 ```
 
 ### Option 2: Yazi package manager (`ya pkg`)
 ```bash
-ya pkg add jacostag/mdtui:mdtui.yazi
+ya pkg add jacostag/mdtui:mdtui-yazi
 ```
 
 ## Configure
