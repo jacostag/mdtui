@@ -41,6 +41,24 @@ prepend_previewers = [
 ]
 ```
 
+### Open Markdown Files with Mdtui
+
+To press `Enter` on a Markdown file in Yazi and open it directly in `mdtui` (keeping `edit` and `reveal` available via `O`), add this to `~/.config/yazi/yazi.toml`:
+
+```toml
+[opener]
+mdtui = [
+  { run = "mdtui %s", desc = "mdtui", for = "unix", block = true },
+]
+
+[open]
+# Place at the top of `rules` (before `mime = "text/*"`)
+rules = [
+  { url = "*.{md,markdown,mdx,mkd}", use = [ "mdtui", "edit", "reveal" ] },
+  # ...existing rules...
+]
+```
+
 ### Optional Theme Override
 
 By default, `mdtui --preview` uses the theme from `~/.config/mdtui/config.toml`. To override it specifically for Yazi (e.g. to match your Yazi flavor), add this to `~/.config/yazi/init.lua`:
