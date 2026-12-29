@@ -1,6 +1,6 @@
 # Maintainer: jacostag <5092159+jacostag@users.noreply.github.com>
 pkgname=mdtui
-pkgver=0.5.0
+pkgver=0.6.0
 pkgrel=1
 pkgdesc='Fast terminal Markdown viewer & searcher built with Ratatui, fff-search, Kitty OSC 66/graphics, folding, and Harper'
 arch=('x86_64' 'aarch64')

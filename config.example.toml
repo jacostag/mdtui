@@ -1,4 +1,6 @@
 theme = "catppuccin-mocha"
+# Query terminal foreground, background, and ANSI 0..15 palette via OSC 4/10/11 (interactive TUI only)
+use_terminal_theme = false
 markdown_extensions = ["md", "markdown", "mdx", "mkd"]
 show_dotfiles = false
 sidebar_open = true
@@ -10,6 +12,8 @@ reading_padding = 2
 max_reading_width = 96
 show_code_line_numbers = true
 wrap_lines = true
+# Render supported fenced mermaid blocks (flowchart/graph, sequenceDiagram) as Unicode diagrams
+render_mermaid = true
 remember_file_position = true
 tasks_view_enabled = true
 search_preview = true

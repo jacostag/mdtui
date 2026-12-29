@@ -13,10 +13,10 @@ use ratatui_image::protocol::StatefulProtocol;
 
 use crate::config::{Config, KeyAction};
 use crate::harper::{self, LintDiagnostic, LintResult};
-use crate::kitty::KittyCapabilities;
+use crate::kitty::{self, GifAnimation, GifOverlay, KittyCapabilities};
 use crate::markdown::{DocBlock, ParsedDocument, VisualRow};
 use crate::search::{self, FffSearchEngine, SearchHit, SearchScope};
-use crate::theme::Theme;
+use crate::theme::{self, TerminalPalette, Theme};
 use crate::watcher::{FileWatcher, WatchEvent};
 
 /// Screen rects captured during rendering for mouse hit-testing.
@@ -149,6 +149,7 @@ pub enum AppAction {
 pub struct App {
     pub config: Config,
     pub theme: Theme,
+    terminal_palette: Option<TerminalPalette>,
     pub kitty: KittyCapabilities,
     pub root: PathBuf,
     pub current_dir: PathBuf,
@@ -206,6 +207,9 @@ pub struct App {
     // Image protocol cache (Kitty graphics via ratatui-image)
     pub image_picker: Option<Picker>,
     pub image_cache: HashMap<PathBuf, StatefulProtocol>,
+    pub gif_cache: HashMap<PathBuf, Option<GifAnimation>>,
+    pub gif_overlays: Vec<GifOverlay>,
+    next_gif_id: u32,
 
     // File watcher
     watcher: Option<FileWatcher>,
@@ -261,7 +265,7 @@ impl App {
             (canonical, None)
         };
 
-        let theme = Theme::by_name(&config.theme).with_overrides(&config.theme_overrides);
+        let (theme, terminal_palette) = resolve_theme(&config, None);
         let kitty = KittyCapabilities::detect(config.kitty.text_sizing, config.kitty.images);
         let image_picker = if kitty.images {
             Some(Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks()))
@@ -288,6 +292,7 @@ impl App {
         let mut app = Self {
             config,
             theme,
+            terminal_palette,
             kitty,
             root,
             current_dir,
@@ -327,6 +332,9 @@ impl App {
             harper_rx: None,
             image_picker,
             image_cache: HashMap::new(),
+            gif_cache: HashMap::new(),
+            gif_overlays: Vec::new(),
+            next_gif_id: 1,
             watcher,
             config_watcher,
             pending_key: None,
@@ -362,7 +370,7 @@ impl App {
     /// Construct an App instance backed by in-memory Markdown text (e.g. piped stdin).
     pub fn new_from_text(label: &str, raw_text: String, config: Config) -> Self {
         let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let theme = Theme::by_name(&config.theme).with_overrides(&config.theme_overrides);
+        let (theme, terminal_palette) = resolve_theme(&config, None);
         let kitty = KittyCapabilities::detect(config.kitty.text_sizing, config.kitty.images);
         let image_picker = if kitty.images {
             Some(Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks()))
@@ -374,6 +382,7 @@ impl App {
         let mut app = Self {
             config,
             theme,
+            terminal_palette,
             kitty,
             root: root.clone(),
             current_dir: root,
@@ -409,6 +418,9 @@ impl App {
             harper_rx: None,
             image_picker,
             image_cache: HashMap::new(),
+            gif_cache: HashMap::new(),
+            gif_overlays: Vec::new(),
+            next_gif_id: 1,
             watcher: None,
             config_watcher: None,
             pending_key: None,
@@ -937,7 +949,9 @@ impl App {
 
     pub fn reload_config(&mut self) {
         let new_config = Config::load();
-        self.theme = Theme::by_name(&new_config.theme).with_overrides(&new_config.theme_overrides);
+        let (theme, palette) = resolve_theme(&new_config, self.terminal_palette.clone());
+        self.theme = theme;
+        self.terminal_palette = palette;
         self.kitty = KittyCapabilities::detect(new_config.kitty.text_sizing, new_config.kitty.images);
         self.config = new_config;
         self.code_cache.clear();
@@ -1115,6 +1129,7 @@ impl App {
                 } else if key.code == KeyCode::Enter {
                     let name = themes[*selected].to_string();
                     self.config.theme = name.clone();
+                    self.config.use_terminal_theme = false;
                     let _ = self.config.save();
                     self.status_message = format!("Theme set to {}", self.theme.display_name);
                     self.overlay = Overlay::None;
@@ -1477,6 +1492,7 @@ impl App {
             &mut self.code_cache,
             self.config.show_code_line_numbers,
             self.config.wrap_lines,
+            self.config.render_mermaid,
         );
         self.recompute_in_file_matches();
         let max_idx = self.visual_rows.len().saturating_sub(1);
@@ -1767,6 +1783,7 @@ impl App {
             &mut temp_cache,
             self.config.show_code_line_numbers,
             self.config.wrap_lines,
+            self.config.render_mermaid,
         );
         let start = line
             .and_then(|l| rows.iter().position(|r| r.source_line >= l))
@@ -2470,15 +2487,88 @@ impl App {
         self.status_message = "Clipboard unavailable in this environment".to_string();
     }
 
+    pub fn ensure_gif_animation(&mut self, path: &Path) -> Option<&GifAnimation> {
+        if !self.kitty.animation
+            || !path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("gif"))
+        {
+            return None;
+        }
+        if !self.gif_cache.contains_key(path) {
+            let id = self.next_gif_id;
+            self.next_gif_id = self.next_gif_id.wrapping_add(1).max(1);
+            let anim = kitty::load_gif_animation(path, id);
+            self.gif_cache.insert(path.to_path_buf(), anim);
+        }
+        self.gif_cache.get(path).and_then(Option::as_ref)
+    }
+
     pub fn ensure_image_protocol(&mut self, path: &Path) -> Option<&mut StatefulProtocol> {
         let picker = self.image_picker.as_mut()?;
         if !self.image_cache.contains_key(path) {
-            let dyn_img = image::ImageReader::open(path).ok()?.decode().ok()?;
+            let dyn_img = if path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("svgz"))
+            {
+                load_svg_image(path)?
+            } else {
+                image::ImageReader::open(path).ok()?.decode().ok()?
+            };
             let protocol = picker.new_resize_protocol(dyn_img);
             self.image_cache.insert(path.to_path_buf(), protocol);
         }
         self.image_cache.get_mut(path)
     }
+}
+
+/// Rasterize an SVG/SVGZ file via `resvg` (transparent background, system fonts, max 1024px wide).
+fn load_svg_image(path: &Path) -> Option<image::DynamicImage> {
+    let data = fs::read(path).ok()?;
+    let mut opt = resvg::usvg::Options::default();
+    opt.fontdb_mut().load_system_fonts();
+    let tree = resvg::usvg::Tree::from_data(&data, &opt).ok()?;
+    let size = tree.size();
+    let max_w = 1024.0f32;
+    let scale = if size.width() > max_w {
+        max_w / size.width()
+    } else {
+        1.0
+    };
+    let w = (size.width() * scale).ceil().max(1.0) as u32;
+    let h = (size.height() * scale).ceil().max(1.0) as u32;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h)?;
+    let transform = resvg::tiny_skia::Transform::from_scale(scale, scale);
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    // Un-premultiply RGBA pixels for `image::RgbaImage`.
+    let mut rgba = pixmap.take();
+    for px in rgba.chunks_exact_mut(4) {
+        let a = px[3] as u32;
+        if a > 0 && a < 255 {
+            px[0] = ((px[0] as u32 * 255 + a / 2) / a).min(255) as u8;
+            px[1] = ((px[1] as u32 * 255 + a / 2) / a).min(255) as u8;
+            px[2] = ((px[2] as u32 * 255 + a / 2) / a).min(255) as u8;
+        }
+    }
+    let img = image::RgbaImage::from_raw(w, h, rgba)?;
+    Some(image::DynamicImage::ImageRgba8(img))
+}
+
+/// Resolve active theme, querying OSC 4/10/11 once when `use_terminal_theme` is enabled.
+fn resolve_theme(
+    config: &Config,
+    cached: Option<TerminalPalette>,
+) -> (Theme, Option<TerminalPalette>) {
+    let fallback = Theme::by_name(&config.theme);
+    if !config.use_terminal_theme {
+        return (fallback.with_overrides(&config.theme_overrides), cached);
+    }
+    let palette = cached.or_else(|| theme::query_terminal_palette(Duration::from_millis(150)));
+    let base = match palette.as_ref() {
+        Some(pal) => Theme::from_terminal_palette(pal, &fallback),
+        None => fallback,
+    };
+    (base.with_overrides(&config.theme_overrides), palette)
 }
 
 /// Find the outline heading index at or immediately above `source_line`.

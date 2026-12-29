@@ -43,6 +43,7 @@ pub fn render_preview_text(
         &mut code_cache,
         config.show_code_line_numbers,
         config.wrap_lines,
+        config.render_mermaid,
     );
 
     let total_lines = rows.len();

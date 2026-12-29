@@ -1,5 +1,10 @@
-use std::io::{self, Write};
+use std::fs::File;
+use std::io::{self, BufReader, Write};
+use std::path::{Path, PathBuf};
 
+use image::AnimationDecoder;
+use image::codecs::gif::GifDecoder;
+use ratatui::layout::Rect;
 use ratatui::style::Color;
 
 use crate::config::{HeadingScale, ProtocolMode};
@@ -9,6 +14,7 @@ use crate::config::{HeadingScale, ProtocolMode};
 pub struct KittyCapabilities {
     pub text_sizing: bool,
     pub images: bool,
+    pub animation: bool,
 }
 
 impl KittyCapabilities {
@@ -37,9 +43,12 @@ impl KittyCapabilities {
             ProtocolMode::Auto => is_kitty || is_ghostty || is_wezterm,
         };
 
+        let animation = images && (is_kitty || is_ghostty);
+
         Self {
             text_sizing,
             images,
+            animation,
         }
     }
 }
@@ -150,5 +159,148 @@ fn write_sgr_bg(out: &mut impl Write, color: Color) -> io::Result<()> {
         Color::Rgb(r, g, b) => write!(out, "\x1b[48;2;{r};{g};{b}m"),
         Color::Indexed(i) => write!(out, "\x1b[48;5;{i}m"),
         _ => Ok(()),
+    }
+}
+
+const MAX_GIF_FRAMES: usize = 64;
+const MAX_GIF_BYTES: usize = 16 * 1024 * 1024;
+const MIN_GIF_DELAY_MS: u32 = 20;
+
+/// Decoded animated GIF frames (RGBA8 + delay in ms), capped for memory safety.
+#[derive(Debug, Clone)]
+pub struct GifAnimation {
+    pub id: u32,
+    pub width: u32,
+    pub height: u32,
+    pub frames: Vec<(Vec<u8>, u32)>,
+}
+
+/// Deferred Kitty animation draw emitted after `terminal.draw()`.
+#[derive(Debug, Clone)]
+pub struct GifOverlay {
+    pub rect: Rect,
+    pub path: PathBuf,
+}
+
+/// Decode a multi-frame GIF if within frame/memory caps; returns `None` for single-frame
+/// GIFs or oversized animations so callers fall back to static first-frame rendering.
+pub fn load_gif_animation(path: &Path, id: u32) -> Option<GifAnimation> {
+    let file = File::open(path).ok()?;
+    let decoder = GifDecoder::new(BufReader::new(file)).ok()?;
+    let mut frames = Vec::new();
+    let mut width = 0u32;
+    let mut height = 0u32;
+    let mut total_bytes = 0usize;
+
+    for frame_res in decoder.into_frames() {
+        if frames.len() >= MAX_GIF_FRAMES {
+            return None;
+        }
+        let frame = frame_res.ok()?;
+        let (numer, denom) = frame.delay().numer_denom_ms();
+        let delay_ms = if denom == 0 {
+            100
+        } else {
+            (numer / denom).max(MIN_GIF_DELAY_MS)
+        };
+        let buf = frame.into_buffer();
+        if width == 0 {
+            width = buf.width();
+            height = buf.height();
+        }
+        let raw = buf.into_raw();
+        total_bytes = total_bytes.saturating_add(raw.len());
+        if total_bytes > MAX_GIF_BYTES {
+            return None;
+        }
+        frames.push((raw, delay_ms));
+    }
+
+    if frames.len() <= 1 || width == 0 || height == 0 {
+        return None;
+    }
+
+    Some(GifAnimation {
+        id,
+        width,
+        height,
+        frames,
+    })
+}
+
+/// Transmit and start playing a Kitty graphics animation inside `rect`.
+pub fn draw_kitty_animation(rect: Rect, anim: &GifAnimation) -> io::Result<()> {
+    if rect.width == 0 || rect.height == 0 || anim.frames.is_empty() {
+        return Ok(());
+    }
+    let mut out = io::stdout().lock();
+    write!(out, "\x1b7\x1b[{};{}H", rect.y + 1, rect.x + 1)?;
+
+    for (idx, (rgba, delay_ms)) in anim.frames.iter().enumerate() {
+        let encoded = encode_base64(rgba);
+        let chunks: Vec<&[u8]> = encoded.as_bytes().chunks(4096).collect();
+        for (cidx, chunk) in chunks.iter().enumerate() {
+            let more = u8::from(cidx + 1 < chunks.len());
+            if cidx == 0 {
+                if idx == 0 {
+                    write!(
+                        out,
+                        "\x1b_Ga=T,f=32,s={},v={},i={},q=2,c={},r={},z={},m={more};",
+                        anim.width, anim.height, anim.id, rect.width, rect.height, delay_ms
+                    )?;
+                } else {
+                    write!(
+                        out,
+                        "\x1b_Ga=f,f=32,s={},v={},i={},q=2,z={},m={more};",
+                        anim.width, anim.height, anim.id, delay_ms
+                    )?;
+                }
+            } else {
+                write!(out, "\x1b_Gm={more};")?;
+            }
+            out.write_all(chunk)?;
+            write!(out, "\x1b\\")?;
+        }
+    }
+
+    // Start looping animation immediately.
+    write!(out, "\x1b_Ga=a,i={},s=3,v=1,q=2\x1b\\\x1b8", anim.id)?;
+    out.flush()
+}
+
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as usize;
+        let b1 = if chunk.len() > 1 { chunk[1] as usize } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as usize } else { 0 };
+        out.push(TABLE[b0 >> 2] as char);
+        out.push(TABLE[((b0 & 0x03) << 4) | (b1 >> 4)] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((b1 & 0x0f) << 2) | (b2 >> 6)] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[b2 & 0x3f] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_encodes_rfc4648_vectors() {
+        assert_eq!(encode_base64(b""), "");
+        assert_eq!(encode_base64(b"f"), "Zg==");
+        assert_eq!(encode_base64(b"fo"), "Zm8=");
+        assert_eq!(encode_base64(b"foo"), "Zm9v");
+        assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
     }
 }

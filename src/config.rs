@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct Config {
     pub theme: String,
+    /// Query terminal foreground, background, and ANSI 0..15 palette via OSC 4/10/11.
+    pub use_terminal_theme: bool,
     pub theme_overrides: HashMap<String, String>,
     pub markdown_extensions: Vec<String>,
     pub show_dotfiles: bool,
@@ -27,6 +29,8 @@ pub struct Config {
     pub show_code_line_numbers: bool,
     /// Wrap long lines inside fenced code blocks to the viewport width.
     pub wrap_lines: bool,
+    /// Render supported fenced `mermaid` blocks as Unicode box-drawing diagrams.
+    pub render_mermaid: bool,
     /// Remember each file's last scroll/cursor position during the session.
     pub remember_file_position: bool,
     /// Enable the virtual tasks view (`ft` / `SPC x`) scanning current directory and subdirectories.
@@ -45,6 +49,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             theme: "catppuccin-mocha".to_string(),
+            use_terminal_theme: false,
             theme_overrides: HashMap::new(),
             markdown_extensions: vec![
                 "md".to_string(),
@@ -61,6 +66,7 @@ impl Default for Config {
             max_reading_width: 96,
             show_code_line_numbers: true,
             wrap_lines: true,
+            render_mermaid: true,
             remember_file_position: true,
             tasks_view_enabled: true,
             search_preview: true,
