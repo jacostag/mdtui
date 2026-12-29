@@ -1,0 +1,38 @@
+name: Bug report
+description: Report a crash, rendering glitch, or unexpected behavior in Mdtui.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `mdtui ...`
+        2. Press ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Mdtui version & install method
+      placeholder: "e.g., v0.4.1 (AppImage / .deb / .rpm / AUR / Nix / cargo)"
+    validations:
+      required: true
+
+  - type: input
+    id: terminal
+    attributes:
+      label: Terminal & OS
+      placeholder: "e.g., Kitty 0.40 on Arch Linux / Wayland"
+    validations:
+      required: false

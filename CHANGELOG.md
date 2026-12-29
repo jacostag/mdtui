@@ -2,6 +2,13 @@
 
 All noticeable changes to **Mdtui** are summarized here in plain English.
 
+## [v0.4.1] - 2026-12-29
+- **Hybrid text selection & copy**: Added Vim-style visual selection (`v` / `V`) in the viewer with `y` / `Enter` copy via system clipboard and an **OSC 52** fallback for SSH/headless Wayland terminals (`Esc` clears). Native `Shift+drag` terminal selection also works immediately.
+- **More Linux packaging & Nix**: Added **AppImage** builds (`packaging/appimage/build-appimage.sh`), a **Nix flake** (`flake.nix` for `x86_64-linux` and `aarch64-linux`), and AUR-ready `PKGBUILD` + `.SRCINFO` templates for both `mdtui` and `mdtui-bin`.
+- **CI, templates & Dependabot**: Added `.github/workflows/ci.yml` (`actionlint`, `shellcheck`, YAML validation, `cargo test --locked`, `cargo clippy`), `.github/dependabot.yml`, and GitHub issue templates.
+- **Tag-triggered immutable releases**: Updated `.github/workflows/release.yml` to run on `v*.*.*` tags with `CHANGELOG.md` boundary extraction, AppImage, AUR PKGBUILDs tarball, and relative `SHA256SUMS.txt`.
+- **README, screenshots & config fixes**: Replaced mockup previews with live Kitty captures of `docs/`, redesigned `README.md` with install commands for every target, normalized `CHANGELOG.md` headings (and added the missing `v0.3.0` entry), and fixed `toggle_outline` in `config.example.toml` (`"t / go"`).
+
 ## [v0.4.0] - 2026-12-28
 - **Virtual Tasks View (`ft` / `SPC x`)**: Browse all tasks across the current folder and subdirectories in one modal, filter by `All` / `Open` / `Done` (`f`), jump to any task's source file and line (`o`), toggle done/undone (`Enter`), or cycle all four states (`Tab`) directly in the original Markdown files. Configurable with `tasks_view_enabled = true`.
 - **4-state task checkboxes**: Support for undone (`[ ]`), done (`[x]`), pending (`[?]`), and partial (`[/]`) tasks, toggleable directly from the main viewer and saved to disk.
@@ -31,7 +38,13 @@ All noticeable changes to **Mdtui** are summarized here in plain English.
   - Renamed the Yazi plugin directory to kebab-case `mdtui-yazi/` for `ya pkg` compatibility.
   - Faster local builds (`mold` example config and dev dependency optimization) and tighter release binaries (`opt-level = 3`, `lto = "fat"`, `panic = "abort"`).
 
-## v0.2.0 — 2026-12-27
+## [v0.3.0] - 2026-12-28
+- Added clickable links and `fl` link hints across the Markdown viewer.
+- Improved sidebar focus, auto-close behavior, and clean terminal redraws.
+- Added configurable `[statusbar]` segments and `[cursor]` indicator/highlight options.
+- Expanded Vim navigation shortcuts.
+
+## [v0.2.0] - 2026-12-27
 - Rounded borders across all panes and modals for a cleaner, sharper look.
 - Added horizontal reading padding and an optional centered max reading width (`max_reading_width = 96`).
 - Paragraphs, list items, and blockquotes now word-wrap cleanly with hanging indents.
@@ -47,7 +60,7 @@ All noticeable changes to **Mdtui** are summarized here in plain English.
 - In-file search (`/`) now highlights matches live as you type with a match count (`3/12`), and `Esc` restores your previous view.
 - Added a centered welcome card with quick-start shortcuts when no Markdown file is open.
 
-## v0.1.4 — 2026-12-27
+## [v0.1.4] - 2026-12-27
 - Harper now highlights spelling and typo errors in **red** and grammar/style suggestions in **amber** (both inline and in the diagnostics list).
 - Code blocks are cached so folding, resizing, and searching feel instant on code-heavy files.
 - Live content search is faster and smoother thanks to input debouncing and an in-memory file cache.
@@ -56,19 +69,19 @@ All noticeable changes to **Mdtui** are summarized here in plain English.
 - Lower idle CPU usage: the screen only redraws when something changes.
 - Smaller, faster release binaries (`thin` LTO and stripped symbols) and cleaned up unused code/dependencies.
 
-## v0.1.3 — 2026-12-27
+## [v0.1.3] - 2026-12-27
 - Added pager mode like `bat`/`cat`/`less`: `-p`/`--pager` opens the built-in viewer with the sidebar closed, `--external-pager` pipes into `$PAGER` (`less -R`), `--paging=auto|always|never`, and `--color=auto|always|never`.
 - Added automatic `stdin` reading when Markdown is piped in (`cat README.md | mdtui` or `mdtui -`).
 - Short files that fit on one screen print directly to stdout in `--paging=auto` mode.
 
-## v0.1.2 — 2026-12-27
+## [v0.1.2] - 2026-12-27
 - Added `mdtui --preview` mode to render Markdown as 24-bit ANSI output with custom width, height, scroll, and theme flags.
 - Added the `mdtui.yazi/` Yazi previewer plugin (shows the first local image via Yazi and falls back cleanly to Yazi's built-in code previewer).
 
-## v0.1.1 — 2026-12-27
+## [v0.1.1] - 2026-12-27
 - Added Linux packages for **Debian/Ubuntu** (`.deb`), **Fedora** (`.rpm`), and **Arch Linux** (`.pkg.tar.zst` + `PKGBUILD`) built via `nfpm` in GitHub Actions, alongside `SHA256SUMS.txt`.
 - Applied GFM table column alignments, displayed Harper lint categories, and cleaned up compiler warnings.
 - Updated `dirs`, `notify`, and `toml` dependencies and switched the release workflow to Node.js 24-compatible actions.
 
-## v0.1.0 — 2026-12-27
+## [v0.1.0] - 2026-12-27
 - Initial release of Mdtui: Markdown-only file explorer and viewer with Ratatui, `fff-search` fuzzy finding and grep, Kitty graphics & `OSC 66` text sizing, heading folding, 10 built-in themes, optional offline Harper grammar/spell checking, editor launch at the current line, and Linux desktop integration.

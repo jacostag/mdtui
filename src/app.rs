@@ -223,9 +223,19 @@ pub struct App {
     // Deferred editor open triggered by clicking or hinting a non-Markdown text file
     pub pending_editor: Option<(PathBuf, usize)>,
 
+    // Active Vim-style visual selection (`v` / `V`) in the viewer
+    pub visual_selection: Option<VisualSelection>,
+
     // Status message
     pub status_message: String,
     clipboard: Option<Clipboard>,
+}
+
+/// Active visual selection state inside the Markdown viewer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VisualSelection {
+    pub anchor: usize,
+    pub linewise: bool,
 }
 
 /// An active link hint badge mapped to a visible `VisualRow` and column.
@@ -319,6 +329,7 @@ impl App {
             link_hints: Vec::new(),
             needs_terminal_clear: false,
             pending_editor: None,
+            visual_selection: None,
             status_message: "Press ? for shortcuts".to_string(),
             clipboard: Clipboard::new().ok(),
         };
@@ -399,6 +410,7 @@ impl App {
             link_hints: Vec::new(),
             needs_terminal_clear: false,
             pending_editor: None,
+            visual_selection: None,
             status_message: "Pager mode (q to quit, / search, za fold)".to_string(),
             clipboard: Clipboard::new().ok(),
         };
@@ -657,6 +669,10 @@ impl App {
             }
             if !matches!(prev_overlay, Overlay::None) {
                 self.needs_terminal_clear = true;
+                return AppAction::None;
+            }
+            if self.visual_selection.take().is_some() {
+                self.status_message = "Selection cleared".to_string();
                 return AppAction::None;
             }
             if self.in_file_query.is_some() {
@@ -933,6 +949,44 @@ impl App {
             }
             KeyCode::Char('Y') => {
                 self.yank_current_section();
+                return AppAction::None;
+            }
+            KeyCode::Char('v') if self.active_pane == Pane::Viewer => {
+                if self.visual_selection.is_some_and(|s| !s.linewise) {
+                    self.visual_selection = None;
+                    self.status_message = "Selection cleared".to_string();
+                } else {
+                    self.visual_selection = Some(VisualSelection {
+                        anchor: self.active_row,
+                        linewise: false,
+                    });
+                    self.status_message = "VISUAL: j/k move, y copy, Esc cancel".to_string();
+                }
+                return AppAction::None;
+            }
+            KeyCode::Char('V') if self.active_pane == Pane::Viewer => {
+                if self.visual_selection.is_some_and(|s| s.linewise) {
+                    self.visual_selection = None;
+                    self.status_message = "Selection cleared".to_string();
+                } else {
+                    self.visual_selection = Some(VisualSelection {
+                        anchor: self.active_row,
+                        linewise: true,
+                    });
+                    self.status_message = "V-LINE: j/k move, y copy, Esc cancel".to_string();
+                }
+                return AppAction::None;
+            }
+            KeyCode::Char('y')
+                if self.active_pane == Pane::Viewer && self.visual_selection.is_some() =>
+            {
+                self.yank_visual_selection();
+                return AppAction::None;
+            }
+            KeyCode::Enter
+                if self.active_pane == Pane::Viewer && self.visual_selection.is_some() =>
+            {
+                self.yank_visual_selection();
                 return AppAction::None;
             }
             KeyCode::Char('G') => {
@@ -1416,6 +1470,7 @@ impl App {
         self.link_hints_active = false;
         self.link_hint_input.clear();
         self.link_hints.clear();
+        self.visual_selection = None;
         self.needs_terminal_clear = true;
         self.rebuild_visual_rows();
 
@@ -2441,12 +2496,47 @@ impl App {
         self.copy_to_clipboard(&text, "Copied section to clipboard");
     }
 
+    pub fn visual_selection_range(&self) -> Option<(usize, usize)> {
+        let sel = self.visual_selection?;
+        if self.visual_rows.is_empty() {
+            return None;
+        }
+        let max_idx = self.visual_rows.len() - 1;
+        let a = sel.anchor.min(max_idx);
+        let b = self.active_row.min(max_idx);
+        Some((a.min(b), a.max(b)))
+    }
+
+    fn yank_visual_selection(&mut self) {
+        let Some((start, end)) = self.visual_selection_range() else {
+            self.visual_selection = None;
+            return;
+        };
+        let text = extract_rows_plain_text(&self.visual_rows[start..=end]);
+        let count = end - start + 1;
+        self.visual_selection = None;
+        let msg = if count == 1 {
+            "Copied 1 line to clipboard".to_string()
+        } else {
+            format!("Copied {count} lines to clipboard")
+        };
+        self.copy_to_clipboard(&text, &msg);
+    }
+
     fn copy_to_clipboard(&mut self, text: &str, ok_msg: &str) {
         if let Some(cb) = &mut self.clipboard {
             if cb.set_text(text.to_string()).is_ok() {
                 self.status_message = ok_msg.to_string();
                 return;
             }
+        }
+        // Fallback: OSC 52 terminal clipboard escape sequence (works over SSH/headless Wayland).
+        use std::io::Write;
+        let osc52 = format_osc52(text);
+        let mut stdout = std::io::stdout();
+        if stdout.write_all(osc52.as_bytes()).is_ok() && stdout.flush().is_ok() {
+            self.status_message = format!("{ok_msg} (OSC 52)");
+            return;
         }
         self.status_message = "Clipboard unavailable in this environment".to_string();
     }
@@ -2633,6 +2723,55 @@ pub fn generate_hint_labels(count: usize) -> Vec<String> {
     out
 }
 
+/// Extract plain visible text from a slice of rendered `VisualRow`s.
+fn extract_rows_plain_text(rows: &[VisualRow]) -> String {
+    use crate::markdown::VisualRowKind;
+    rows.iter()
+        .filter(|r| !matches!(r.kind, VisualRowKind::HeadingPad))
+        .map(|row| match &row.kind {
+            VisualRowKind::Heading { text, .. } => text.clone(),
+            _ => row
+                .line
+                .spans
+                .iter()
+                .map(|s| s.content.as_ref())
+                .collect::<String>()
+                .trim_end()
+                .to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Format an OSC 52 escape sequence for copying `text` to the system clipboard.
+fn format_osc52(text: &str) -> String {
+    format!("\x1b]52;c;{}\x07", base64_encode(text.as_bytes()))
+}
+
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((triple >> 6) & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(triple & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2733,5 +2872,31 @@ mod tests {
         let page = "../notes/search-and-folding";
         assert!(Path::new(page).extension().is_none());
         assert!(Path::new("../notes/file.md").extension().is_some());
+    }
+
+    #[test]
+    fn visual_selection_range_normalizes_direction() {
+        let cfg = Config::default();
+        let mut app = App::new_from_text("test.md", "line1\n\nline2\n\nline3\n".to_string(), cfg);
+        assert!(app.visual_rows.len() >= 3);
+        app.visual_selection = Some(VisualSelection {
+            anchor: 2,
+            linewise: true,
+        });
+        app.active_row = 0;
+        assert_eq!(app.visual_selection_range(), Some((0, 2)));
+        app.active_row = 2;
+        app.visual_selection = Some(VisualSelection {
+            anchor: 0,
+            linewise: false,
+        });
+        assert_eq!(app.visual_selection_range(), Some((0, 2)));
+    }
+
+    #[test]
+    fn osc52_encodes_utf8_clipboard_payload() {
+        assert_eq!(format_osc52("hi"), "\x1b]52;c;aGk=\x07");
+        assert_eq!(format_osc52("mdtui"), "\x1b]52;c;bWR0dWk=\x07");
+        assert_eq!(format_osc52(""), "\x1b]52;c;\x07");
     }
 }

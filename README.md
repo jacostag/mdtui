@@ -1,114 +1,180 @@
-<div align="center">
-  <img src="assets/mdtui-mascot.png" alt="Mdtui mascot — a Ratatui-inspired rat wearing glasses reading paper" width="220" />
-  <h1>Mdtui</h1>
-  <p>A fast terminal Markdown viewer & searcher built in Rust with <strong>Ratatui</strong> and <a href="https://github.com/dmtrKovalenko/fff"><strong>fff-search</strong></a>.</p>
+<p align="center">
+  <img src="assets/mdtui-mascot.png" alt="Mdtui mascot — a Ratatui-inspired rat wearing glasses reading paper" width="180" />
+</p>
 
-  <p>
-    <a href="https://github.com/jacostag/mdtui/releases/latest"><img src="https://img.shields.io/github/v/release/jacostag/mdtui?style=flat-square&color=cba6f7" alt="Latest Release" /></a>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-89b4fa?style=flat-square" alt="License: GPL-3.0-or-later" /></a>
-    <img src="https://img.shields.io/badge/platform-Linux%20x86__64-a6e3a1?style=flat-square" alt="Platform: Linux x86_64" />
-  </p>
-</div>
+<h1 align="center">Mdtui</h1>
 
----
+<p align="center">
+  <a href="https://github.com/jacostag/mdtui/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/jacostag/mdtui/actions/workflows/ci.yml/badge.svg" /></a>
+  <a href="https://github.com/jacostag/mdtui/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/jacostag/mdtui?color=cba6f7" /></a>
+  <img alt="Platform: Linux x86_64" src="https://img.shields.io/badge/platform-Linux%20x86__64-a6e3a1" />
+  <img alt="Nix Flake" src="https://img.shields.io/badge/Nix-Flake-5277c3?logo=nixos&logoColor=white" />
+  <a href="LICENSE"><img alt="License: GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-89b4fa" /></a>
+</p>
 
-## Preview Mockups
+<p align="center"><em>A fast terminal Markdown viewer &amp; searcher built in Rust with <strong>Ratatui</strong> and <a href="https://github.com/dmtrKovalenko/fff"><strong>fff-search</strong></a>.</em></p>
 
-> **Note:** The images below are illustrative UI preview mockups matching Mdtui's default **Catppuccin Mocha** theme and layout. They will be replaced with live Kitty terminal captures once the release binary is built and run locally.
+<p align="center">
+  <a href="#why-mdtui">Why Mdtui</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#pager-mode">Pager Mode</a> ·
+  <a href="#yazi-previewer-plugin-mdtui-yazi">Yazi</a> ·
+  <a href="#keyboard-shortcuts">Shortcuts</a> ·
+  <a href="#license">License</a>
+</p>
 
-| Main Viewer & File Explorer | Fuzzy Search (`fff-search`) |
+## Why Mdtui
+
+Reading, searching, and navigating a folder full of Markdown notes in a terminal usually means juggling `less`, `grep`, and an editor. **Mdtui** puts a clean Markdown reader, fuzzy finder, document outline, task manager, and offline grammar checker in one fast TUI — with native Kitty scaled headings and inline images when your terminal supports them.
+
+| Tool | Scaled Headings &amp; Images | Fuzzy Find &amp; Grep | Folding &amp; Tasks | Offline Grammar Check |
+| :--- | :---: | :---: | :---: | :---: |
+| `cat` / `less` | No | No | No | No |
+| `bat` / `glow` | No | External tools | No | No |
+| Browser preview | Yes | Limited | Limited | Extension required |
+| **Mdtui** | **Yes (Kitty OSC 66 &amp; graphics)** | **Yes (`fff-search`)** | **Yes (4-state tasks)** | **Yes (`harper-core`)** |
+
+## Screenshots
+
+Real captures running `mdtui docs` inside **Kitty** (default **Catppuccin Mocha** theme):
+
+| Main Viewer (`OSC 66` Headings &amp; Callouts) | Fuzzy Search (`fff-search` + Live Preview) |
 | :---: | :---: |
-| ![Mdtui Main View Mockup](assets/screenshots/main-view.png) | ![Mdtui Fuzzy Search Mockup](assets/screenshots/search-modal.png) |
+| ![Mdtui Main View](assets/screenshots/main-view.png) | ![Mdtui Fuzzy Search](assets/screenshots/search-modal.png) |
+
+| Virtual Tasks View (`ft` / `SPC x`) | Document Outline &amp; Folding |
+| :---: | :---: |
+| ![Mdtui Virtual Tasks View](assets/screenshots/tasks-view.png) | ![Mdtui Outline and Folding](assets/screenshots/outline-view.png) |
 
 ## Features
 
-- **Markdown-only explorer & viewer**: Opens the current directory or a given path/file (`.md`, `.markdown`, `.mdx`, `.mkd`), respecting `.gitignore` and hiding dotfiles by default (toggle with `.`).
-- **Togglable sidebars**: File Explorer (`Ctrl+b` / `SPC e`) and Document Outline (`t` / `go`).
+- **Markdown-only explorer &amp; viewer**: Opens the current directory or a given path/file (`.md`, `.markdown`, `.mdx`, `.mkd`), respecting `.gitignore` and hiding dotfiles by default (toggle with `.`).
+- **Togglable sidebars**: File Explorer (`Ctrl+b` / `SPC e`) and Document Outline (`t` / `go`), with `Tab` / `Shift+Tab` and `Ctrl+h` / `Ctrl+l` pane switching.
 - **Fast fuzzy search via [`fff-search`](https://github.com/dmtrKovalenko/fff)**:
   - `ff` — fuzzy find Markdown files
   - `fg` — live content grep across Markdown files
   - `fr` — recent files / frecency history
-  - `/` (`n` / `N`) — in-file search
-  - `Tab` / `Ctrl+s` inside pickers toggles scope between **DIR** (current folder) and **ROOT**
+  - `/` (`n` / `N`) — in-file search with live highlighting
+  - `Tab` / `Ctrl+s` inside pickers toggles scope between **DIR** and **ROOT**
 - **Kitty Protocols (with graceful fallbacks)**:
-  - **Text Sizing Protocol (`OSC 66`)**: H1–H6 headings render at configurable scales (`H1=3`, `H2=2`, `H3=2 (3/4)`, `H4–H6=1`) and colors. Ratatui reserves exact row height so scrolling stays accurate, and a post-frame overlay pass emits `OSC 66`.
-  - **Graphics Protocol**: Local images render inline via `ratatui-image`, capped to a configurable % of viewport height; remote URLs and unsupported terminals display clean alt-text placeholders.
-- **Rich Markdown**: GFM tables, ordered/unordered/nested & task lists, syntax-highlighted fenced code blocks (`syntect`), blockquotes, GitHub alerts (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`), YAML frontmatter, and in-app relative `.md` link navigation (`Enter`, `Ctrl+o` / `Ctrl+i` jump history).
-- **Hierarchical Folding**: `za` toggle section, `zM` fold all, `zR` unfold all, `z1`–`z4` fold to heading level (in-memory per file for the session).
-- **Optional Harper Grammar & Spell Checking (`SPC g`)**: Enabled by default via `harper-core` (offline, zero external binary required). Runs asynchronously, highlights lines inline, and opens a diagnostics drawer with quick-fix writeback (`Enter`) and persistent user dictionary (`a`).
-- **Editor Integration (`e`)**: Suspends the TUI, launches `config.editor.markdown_editor` → `$EDITOR` → `$VISUAL` → `nvim`/`vim`/`nano` at the current line, and auto-reloads on exit.
-- **10 Built-in Themes** with live theme picker (`SPC t`): Catppuccin Mocha/Latte, Tokyo Night, Gruvbox Dark, Nord, Dracula, Rosé Pine, One Dark, Solarized Dark/Light.
-- **Live Extras**: File watching auto-reload (`notify`), clipboard yank (`y` code block, `Y` section), reading stats in status bar, and live `?` help overlay generated from your active config.
+  - **Text Sizing (`OSC 66`)**: H1–H6 headings render at configurable scales (`H1=3`, `H2=2`, `H3=2 (3/4)`, `H4–H6=1`) with literal `#` hashes hidden.
+  - **Graphics Protocol**: Local images render inline via `ratatui-image`, capped to a configurable % of viewport height; unsupported terminals display clean alt-text placeholders.
+- **Rich Markdown &amp; Navigation**: GFM tables, nested &amp; 4-state task lists (`[ ]`, `[x]`, `[?]`, `[/]`), syntax-highlighted fenced code blocks (`syntect`) with line wrapping and line numbers, GitHub callouts, YAML frontmatter, clickable links, `fl` link &amp; heading hints, relative `.md` &amp; `[[wikilink]]` navigation, and `Ctrl+o` / `Ctrl+p` (`Ctrl+i`) jump history.
+- **Virtual Tasks View (`ft` / `SPC x`)**: Browse tasks across the current folder and subdirectories, filter by `All` / `Open` / `Done` (`f`), jump to any task's source file and line (`o`), toggle done/undone (`Enter`), or cycle all four states (`Tab`) directly in the original files.
+- **Text Selection &amp; Copy**: Hold `Shift` and drag for native terminal selection, or use in-app visual mode (`v` / `V`, move with `j`/`k`, copy with `y` / `Enter` via system clipboard with **OSC 52** fallback for SSH/Wayland, `Esc` to cancel). Press `Y` to yank the current section.
+- **Hierarchical Folding**: `za` toggle section, `zM` fold all, `zR` unfold all, `z1`–`z4` fold to heading level.
+- **Offline Harper Grammar &amp; Spell Checking (`SPC g`)**: Enabled by default via `harper-core` (zero external binary required) with inline underlines, quick-fix writeback (`Enter`), and a persistent user dictionary (`a`).
+- **Editor Integration (`e`)**: Launches `config.editor.markdown_editor` → `$EDITOR` → `$VISUAL` → `nvim`/`vim`/`nano` at the current line and auto-reloads on exit.
+- **10 Built-in Themes (`SPC t`)**: Catppuccin Mocha/Latte, Tokyo Night, Gruvbox Dark, Nord, Dracula, Rosé Pine, One Dark, Solarized Dark/Light.
 
-## Install from Release (Linux x86_64)
+## Install
 
-Download the latest packages from [Releases](https://github.com/jacostag/mdtui/releases/latest) (all packages install `/usr/bin/mdtui`, `mdtui.desktop`, and icons without overriding your default Markdown viewer):
+All precompiled `x86_64` Linux releases are published on **[Releases](https://github.com/jacostag/mdtui/releases/latest)** with `SHA256SUMS.txt`. Distro packages install `/usr/bin/mdtui`, `mdtui.desktop`, and icons without overriding your default Markdown viewer.
 
-### Debian / Ubuntu (`.deb`)
+### AppImage (Portable, Any Distro)
+
 ```bash
-sudo apt install ./mdtui_0.2.0_amd64.deb
+chmod +x mdtui-0.4.1-x86_64.AppImage
+./mdtui-0.4.1-x86_64.AppImage
 ```
 
-### Fedora (`.rpm`)
+### Nix Flake (`x86_64-linux` &amp; `aarch64-linux`)
+
 ```bash
-sudo dnf install ./mdtui-0.2.0-1.x86_64.rpm
+nix run github:jacostag/mdtui
+# or enter a development shell:
+nix develop github:jacostag/mdtui
 ```
 
-### Arch Linux (`.pkg.tar.zst` or `PKGBUILD`)
+### Arch Linux / AUR
+
 ```bash
-# Prebuilt package
-sudo pacman -U ./mdtui-0.2.0-1-x86_64.pkg.tar.zst
+# Prebuilt package from Releases
+sudo pacman -U ./mdtui-0.4.1-1-x86_64.pkg.tar.zst
 
 # Or build locally with PKGBUILD
 cd packaging/arch && makepkg -si
 ```
 
-### Generic tarball (`.tar.gz`)
+Each release also attaches AUR-ready `PKGBUILD` + `.SRCINFO` files for `mdtui` and `mdtui-bin` (`mdtui-0.4.1-aur-pkgbuilds.tar.gz`).
+
+### Fedora (`.rpm`)
+
 ```bash
-tar -xzf mdtui-v0.2.0-x86_64-unknown-linux-gnu.tar.gz
-cd mdtui-v0.2.0-x86_64-unknown-linux-gnu
+sudo dnf install ./mdtui-0.4.1-1.x86_64.rpm
+```
+
+### Debian / Ubuntu (`.deb`)
+
+```bash
+sudo apt install ./mdtui_0.4.1_amd64.deb
+```
+
+### Generic Tarball (`.tar.gz`)
+
+```bash
+tar -xzf mdtui-v0.4.1-x86_64-unknown-linux-gnu.tar.gz
+cd mdtui-v0.4.1-x86_64-unknown-linux-gnu
 install -Dm755 mdtui ~/.local/bin/mdtui
 ```
 
 Ensure `~/.local/bin` is on your `PATH`.
 
-## Pager Mode (`bat` / `cat` / `less` style)
+### Cargo (from Git)
+
+```bash
+cargo install --git https://github.com/jacostag/mdtui
+```
+
+### Build from Source
+
+#### Prerequisites (Ubuntu / Debian)
+```bash
+sudo apt-get update
+sudo apt-get install -y build-essential cmake pkg-config libssl-dev \
+  libx11-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+```
+
+You also need a current stable Rust toolchain via [rustup](https://rustup.rs/).
+
+```bash
+git clone https://github.com/jacostag/mdtui.git
+cd mdtui
+
+# Default build (includes offline Harper grammar & spell checking)
+cargo build --release --locked
+
+# Build without Harper
+cargo build --release --locked --no-default-features
+
+# Install binary
+install -Dm755 target/release/mdtui ~/.local/bin/mdtui
+```
+
+### Quick Start
+
+```bash
+mdtui               # Open current directory
+mdtui ./docs        # Open the interactive tutorial folder
+mdtui README.md     # Open a single Markdown file (sidebar hidden by default)
+```
+
+## Pager Mode
 
 Mdtui can act as a drop-in Markdown pager, `cat`-style printer, or pipe into your existing `$PAGER` (`less -R`).
 
-### Built-in TUI Pager
-Opens with the file explorer sidebar closed while keeping folding, in-file search (`/`), themes, and Kitty OSC 66/images active. By default (`--paging=auto`), files that fit on a single screen print straight to stdout and exit (like `less -RF`).
-
 ```bash
 mdtui -p README.md                 # Built-in pager (auto-prints if output fits on 1 screen)
-mdtui --paging=always -p README.md # Always open the interactive pager, even for short files
-mdtui -p --theme tokyo-night NOTES.md
+mdtui --paging=always -p README.md # Always open the interactive pager
+mdtui --external-pager README.md   # Render 24-bit ANSI and pipe into $PAGER
+mdtui --paging=never README.md     # Print rendered Markdown straight to stdout
+cat README.md | mdtui              # Auto-detects piped stdin
 ```
 
-### External Pager (`$PAGER` / `less -R`)
-Renders 24-bit ANSI Markdown and pipes it to `$PAGER` (falling back to `less -R`):
+Handy shell aliases:
 
-```bash
-mdtui --external-pager README.md
-PAGER="less -R -N" mdtui --external-pager docs/guide.md
-```
-
-### `cat`-Style Output & Pipes
-```bash
-mdtui --paging=never README.md                # Print rendered Markdown straight to stdout
-mdtui --paging=never --width 100 README.md    # Override wrap/table width
-mdtui --paging=never --color=never README.md  # Plain text without ANSI escape codes
-mdtui --paging=never --color=always README.md | head -n 40
-```
-
-### Reading from `stdin`
-```bash
-cat README.md | mdtui                         # Auto-detects piped stdin
-curl -s https://example.com/doc.md | mdtui -p # Explicit pager on piped input
-mdtui - < README.md                           # Explicit '-' stdin marker
-```
-
-### Handy Shell Aliases
 ```bash
 alias mdcat='mdtui --paging=never'
 alias mdless='mdtui --external-pager'
@@ -123,58 +189,20 @@ Use Mdtui's renderer inside [Yazi](https://github.com/sxyazi/yazi)'s right-hand 
 ya pkg add jacostag/mdtui:mdtui-yazi
 ```
 
-See [`mdtui-yazi/README.md`](mdtui-yazi/README.md) for `yazi.toml` setup and optional theme override instructions. You can also use `mdtui --preview README.md --width 80` directly in pipes or scripts.
-
-## Build from Source
-
-### Prerequisites (Ubuntu / Debian)
-```bash
-sudo apt-get update
-sudo apt-get install -y build-essential cmake pkg-config libssl-dev \
-  libx11-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
-```
-
-You also need a current stable Rust toolchain via [rustup](https://rustup.rs/).
-
-### Build
-```bash
-git clone https://github.com/jacostag/mdtui.git
-cd mdtui
-
-# Default build (includes offline Harper grammar & spell checking)
-cargo build --release
-
-# Build without Harper
-cargo build --release --no-default-features
-
-# Install binary
-install -Dm755 target/release/mdtui ~/.local/bin/mdtui
-```
-
-### Run
-```bash
-mdtui               # Open current directory
-mdtui ./docs        # Open a folder
-mdtui README.md     # Open a single Markdown file
-```
+See [`mdtui-yazi/README.md`](mdtui-yazi/README.md) for `yazi.toml` previewer and opener setup.
 
 ## Set Mdtui as Default for Markdown Files (Linux)
 
-This repository includes an XDG desktop entry (`packaging/mdtui.desktop`), 256×256 and 64×64 PNG app icons (`assets/icons/`), and a helper script:
+This repository includes `packaging/mdtui.desktop`, icons under `assets/icons/`, and a helper script:
 
 ```bash
-# Install .desktop + icons and run xdg-mime default
-./scripts/set-default-md.sh
-
-# To revert / remove the desktop entry and icons
-./scripts/set-default-md.sh --unset
+./scripts/set-default-md.sh          # Register mdtui for text/markdown & text/x-markdown
+./scripts/set-default-md.sh --unset  # Revert and remove desktop entry/icons
 ```
-
-This registers `mdtui.desktop` for `text/markdown` and `text/x-markdown` MIME types under `~/.local/share/applications/` and installs the icon under `~/.local/share/icons/hicolor/`.
 
 ## Configuration
 
-Copy [`config.example.toml`](config.example.toml) to `~/.config/mdtui/config.toml` to customize themes, color overrides, keybindings, Kitty protocol overrides, heading scales, Harper dialect/dictionary, and your Markdown editor.
+Copy [`config.example.toml`](config.example.toml) to `~/.config/mdtui/config.toml` to customize themes, color overrides, status bar segments, cursor highlights, Kitty protocol overrides, heading scales, Harper dialect/dictionary, and your Markdown editor.
 
 ## Keyboard Shortcuts
 
@@ -186,9 +214,9 @@ Copy [`config.example.toml`](config.example.toml) to `~/.config/mdtui/config.tom
 | Next / previous header | `]]` / `[[` (`SPC SPC` next) |
 | Center cursor on screen | `zz` |
 | Move cursor to top / middle / bottom | `H` / `M` / `L` |
-| Switch pane focus left / right | `Ctrl+h` / `Ctrl+l` |
-| Follow link / toggle heading fold | `Enter` or click |
-| Link & heading hints (URL / `.md` / `[[wikilink]]`) | `fl` |
+| Switch pane focus left / right / cycle | `Ctrl+h` / `Ctrl+l` / `Tab` / `Shift+Tab` |
+| Follow link / toggle fold / toggle task | `Enter` or click (`Tab` cycles 4 task states) |
+| Link &amp; heading hints (URL / `.md` / `[[wikilink]]`) | `fl` |
 | Jump history back / forward | `Ctrl+o` / `Ctrl+p` (`Ctrl+i`) |
 | Toggle file explorer sidebar | `Ctrl+b` / `SPC e` (`l` keeps open, `Enter` autoclose) |
 | Toggle document outline | `t` / `go` (`Ctrl+l` focus, `Enter` jump) |
@@ -198,9 +226,10 @@ Copy [`config.example.toml`](config.example.toml) to `~/.config/mdtui/config.tom
 | Virtual tasks view (current dir + subdirs) | `ft` / `SPC x` |
 | Search in file / next / previous | `/` / `n` / `N` |
 | Toggle search scope (DIR ↔ ROOT) | `Tab` / `Ctrl+s` |
-| Toggle Harper diagnostics & quick-fix | `SPC g` |
-| Open in editor at current line | `e` |
+| Visual select / line-select &amp; copy | `v` / `V`, `y` (or `Shift+drag`) |
 | Yank current section to clipboard | `Y` |
+| Toggle Harper diagnostics &amp; quick-fix | `SPC g` |
+| Open in editor at current line | `e` |
 | Live theme picker | `SPC t` |
 | Help overlay / quit | `?` / `q` |
 

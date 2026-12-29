@@ -1,9 +1,9 @@
-# Maintainer: jacostag <jacostag@users.noreply.github.com>
+# Maintainer: jacostag <5092159+jacostag@users.noreply.github.com>
 pkgname=mdtui
-pkgver=0.4.0
+pkgver=0.4.1
 pkgrel=1
 pkgdesc='Fast terminal Markdown viewer & searcher built with Ratatui, fff-search, Kitty OSC 66/graphics, folding, and Harper'
-arch=('x86_64')
+arch=('x86_64' 'aarch64')
 url='https://github.com/jacostag/mdtui'
 license=('GPL-3.0-or-later')
 depends=('glibc' 'gcc-libs')
@@ -18,7 +18,7 @@ sha256sums=('SKIP')
 prepare() {
   cd "${pkgname}-${pkgver}"
   export RUSTUP_TOOLCHAIN=stable
-  cargo fetch --target "$(rustc -vV | sed -n 's/host: //p')"
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
