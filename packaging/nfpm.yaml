@@ -13,7 +13,7 @@ homepage: "https://github.com/jacostag/mdtui"
 license: "GPL-3.0-or-later"
 
 contents:
-  - src: ./target/x86_64-unknown-linux-gnu/release/mdtui
+  - src: ./target/release/mdtui
     dst: /usr/bin/mdtui
     file_info:
       mode: 0755

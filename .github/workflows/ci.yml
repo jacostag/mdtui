@@ -24,11 +24,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Cache actionlint
+        id: actionlint-cache
+        uses: actions/cache@v4
+        with:
+          path: actionlint
+          key: actionlint-${{ runner.os }}-v1
+
       - name: Lint GitHub Actions workflows (actionlint)
         shell: bash
         run: |
           set -euo pipefail
-          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+          if [[ "${{ steps.actionlint-cache.outputs.cache-hit }}" != "true" ]]; then
+            bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+          fi
           ./actionlint
 
       - name: Lint shell scripts (shellcheck)
@@ -62,6 +71,9 @@ jobs:
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "linux-x86_64"
+          cache-on-failure: true
 
       - name: Install system build dependencies
         run: |
