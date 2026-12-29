@@ -19,13 +19,13 @@
         {
           mdtui = pkgs.rustPlatform.buildRustPackage {
             pname = "mdtui";
-            version = "0.4.1";
+            version = "0.5.0";
             src = self;
 
             cargoLock = {
               lockFile = ./Cargo.lock;
               outputHashes = {
-                "fff-search-0.12.1" = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+                "fff-search-0.12.1" = "sha256-6vaemVzF/7T2O5q2aZxHT7g9TgHNZdX2vqumYr36/DI=";
               };
             };
 
