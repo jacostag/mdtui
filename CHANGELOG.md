@@ -2,6 +2,13 @@
 
 All noticeable changes to **Mdtui** are summarized here in plain English.
 
+## [v0.5.0] - 2026-12-29
+- **Real keybinding remapping**: `[keybindings]` in `config.toml` now drives actual input dispatch in `mdtui` (not just the `?` help overlay), including single keys, `Ctrl+` chords, `SPC` sequences, two-key prefixes, and `z1..z4` ranges.
+- **Live config hot-reload**: Saving `config.toml` reloads themes, Kitty settings, and keybindings automatically without restarting; you can also reload manually with `SPC r`.
+- **macOS support & automated Homebrew tap**: Replaced hardcoded `xdg-open` calls with a cross-platform opener (`open` on macOS, `xdg-open` on Linux), added GitHub Actions release builds for Apple Silicon (`aarch64-apple-darwin`) and Intel (`x86_64-apple-darwin`), and added an optional `homebrew-tap` job to update `jacostag/homebrew-tap`.
+- **Automated AUR publishing**: Added an optional `aur-publish` release job (gated on `AUR_SSH_PRIVATE_KEY`) to push `mdtui` and `mdtui-bin` PKGBUILDs and `.SRCINFO` to AUR.
+- **Animated demo GIF**: Added `assets/demo.tape` and recorded `assets/demo.gif` with `vhs`.
+
 ## [v0.4.1] - 2026-12-29
 - **Hybrid text selection & copy**: Added Vim-style visual selection (`v` / `V`) in the viewer with `y` / `Enter` copy via system clipboard and an **OSC 52** fallback for SSH/headless Wayland terminals (`Esc` clears). Native `Shift+drag` terminal selection also works immediately.
 - **More Linux packaging & Nix**: Added **AppImage** builds (`packaging/appimage/build-appimage.sh`), a **Nix flake** (`flake.nix` for `x86_64-linux` and `aarch64-linux`), and AUR-ready `PKGBUILD` + `.SRCINFO` templates for both `mdtui` and `mdtui-bin`.
