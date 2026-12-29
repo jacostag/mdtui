@@ -58,7 +58,7 @@ dialect = "American"
 # user_dictionary = "~/.config/mdtui/dictionary.txt"
 
 [keybindings]
-# Labels shown dynamically in the `?` help overlay (defaults shown below)
+# Custom shortcuts wired into input dispatch and the `?` help overlay (defaults shown below)
 # quit = "q"
 # help = "?"
 # toggle_sidebar = "Ctrl+b / SPC e"
@@ -77,6 +77,7 @@ dialect = "American"
 # unfold_all = "zR"
 # fold_level_prefix = "z1..z4"
 # toggle_harper = "SPC g"
+# reload_config = "SPC r"
 # open_editor = "e"
 # yank_section = "Y"
 # theme_picker = "SPC t"

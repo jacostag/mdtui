@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/jacostag/mdtui/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/jacostag/mdtui/actions/workflows/ci.yml/badge.svg" /></a>
   <a href="https://github.com/jacostag/mdtui/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/jacostag/mdtui?color=cba6f7" /></a>
-  <img alt="Platform: Linux x86_64" src="https://img.shields.io/badge/platform-Linux%20x86__64-a6e3a1" />
+  <img alt="Platform: Linux &amp; macOS" src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS-a6e3a1" />
   <img alt="Nix Flake" src="https://img.shields.io/badge/Nix-Flake-5277c3?logo=nixos&logoColor=white" />
   <a href="LICENSE"><img alt="License: GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-89b4fa" /></a>
 </p>
@@ -37,6 +37,10 @@ Reading, searching, and navigating a folder full of Markdown notes in a terminal
 | **Mdtui** | **Yes (Kitty OSC 66 &amp; graphics)** | **Yes (`fff-search`)** | **Yes (4-state tasks)** | **Yes (`harper-core`)** |
 
 ## Screenshots
+
+<p align="center">
+  <img src="assets/demo.gif" alt="Mdtui animated demo" width="820" />
+</p>
 
 Real captures running `mdtui docs` inside **Kitty** (default **Catppuccin Mocha** theme):
 
@@ -71,13 +75,24 @@ Real captures running `mdtui docs` inside **Kitty** (default **Catppuccin Mocha*
 
 ## Install
 
-All precompiled `x86_64` Linux releases are published on **[Releases](https://github.com/jacostag/mdtui/releases/latest)** with `SHA256SUMS.txt`. Distro packages install `/usr/bin/mdtui`, `mdtui.desktop`, and icons without overriding your default Markdown viewer.
+All precompiled Linux (`x86_64`) and macOS (`arm64` &amp; `x86_64`) releases are published on **[Releases](https://github.com/jacostag/mdtui/releases/latest)** with `SHA256SUMS.txt`. Linux distro packages install `/usr/bin/mdtui`, `mdtui.desktop`, and icons without overriding your default Markdown viewer.
+
+### macOS (Homebrew &amp; Tarballs)
+
+```bash
+# Homebrew tap (once published)
+brew install jacostag/tap/mdtui
+
+# Or download a prebuilt tarball directly from Releases
+# Apple Silicon: mdtui-v0.5.0-aarch64-apple-darwin.tar.gz
+# Intel:         mdtui-v0.5.0-x86_64-apple-darwin.tar.gz
+```
 
 ### AppImage (Portable, Any Distro)
 
 ```bash
-chmod +x mdtui-0.4.1-x86_64.AppImage
-./mdtui-0.4.1-x86_64.AppImage
+chmod +x mdtui-0.5.0-x86_64.AppImage
+./mdtui-0.5.0-x86_64.AppImage
 ```
 
 ### Nix Flake (`x86_64-linux` &amp; `aarch64-linux`)
@@ -92,31 +107,31 @@ nix develop github:jacostag/mdtui
 
 ```bash
 # Prebuilt package from Releases
-sudo pacman -U ./mdtui-0.4.1-1-x86_64.pkg.tar.zst
+sudo pacman -U ./mdtui-0.5.0-1-x86_64.pkg.tar.zst
 
 # Or build locally with PKGBUILD
 cd packaging/arch && makepkg -si
 ```
 
-Each release also attaches AUR-ready `PKGBUILD` + `.SRCINFO` files for `mdtui` and `mdtui-bin` (`mdtui-0.4.1-aur-pkgbuilds.tar.gz`).
+Each release also attaches AUR-ready `PKGBUILD` + `.SRCINFO` files for `mdtui` and `mdtui-bin` (`mdtui-0.5.0-aur-pkgbuilds.tar.gz`).
 
 ### Fedora (`.rpm`)
 
 ```bash
-sudo dnf install ./mdtui-0.4.1-1.x86_64.rpm
+sudo dnf install ./mdtui-0.5.0-1.x86_64.rpm
 ```
 
 ### Debian / Ubuntu (`.deb`)
 
 ```bash
-sudo apt install ./mdtui_0.4.1_amd64.deb
+sudo apt install ./mdtui_0.5.0_amd64.deb
 ```
 
 ### Generic Tarball (`.tar.gz`)
 
 ```bash
-tar -xzf mdtui-v0.4.1-x86_64-unknown-linux-gnu.tar.gz
-cd mdtui-v0.4.1-x86_64-unknown-linux-gnu
+tar -xzf mdtui-v0.5.0-x86_64-unknown-linux-gnu.tar.gz
+cd mdtui-v0.5.0-x86_64-unknown-linux-gnu
 install -Dm755 mdtui ~/.local/bin/mdtui
 ```
 
@@ -202,7 +217,9 @@ This repository includes `packaging/mdtui.desktop`, icons under `assets/icons/`,
 
 ## Configuration
 
-Copy [`config.example.toml`](config.example.toml) to `~/.config/mdtui/config.toml` to customize themes, color overrides, status bar segments, cursor highlights, Kitty protocol overrides, heading scales, Harper dialect/dictionary, and your Markdown editor.
+Copy [`config.example.toml`](config.example.toml) to `~/.config/mdtui/config.toml` (Linux) or `~/Library/Application Support/mdtui/config.toml` (macOS) to customize themes, color overrides, status bar segments, cursor highlights, Kitty protocol overrides, heading scales, Harper dialect/dictionary, keybindings, and your Markdown editor.
+
+Changes to `config.toml` reload automatically when saved — or press `SPC r` to reload manually without restarting `mdtui`.
 
 ## Keyboard Shortcuts
 
@@ -229,6 +246,7 @@ Copy [`config.example.toml`](config.example.toml) to `~/.config/mdtui/config.tom
 | Visual select / line-select &amp; copy | `v` / `V`, `y` (or `Shift+drag`) |
 | Yank current section to clipboard | `Y` |
 | Toggle Harper diagnostics &amp; quick-fix | `SPC g` |
+| Reload `config.toml` | `SPC r` |
 | Open in editor at current line | `e` |
 | Live theme picker | `SPC t` |
 | Help overlay / quit | `?` / `q` |
