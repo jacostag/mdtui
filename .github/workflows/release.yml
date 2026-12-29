@@ -89,6 +89,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: "linux-x86_64"
+          add-job-id-key: false
           cache-on-failure: true
 
       - name: Install system build dependencies

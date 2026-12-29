@@ -37,9 +37,9 @@ fn strip_node_token(raw: &str) -> (String, Option<String>) {
         ("(", ")"),
         ("{", "}"),
     ] {
-        if let Some(pos) = s.find(open) {
-            if let Some(end) = s.rfind(close) {
-                if end > pos + open.len() - 1 {
+        if let Some(pos) = s.find(open)
+            && let Some(end) = s.rfind(close)
+                && end > pos + open.len() - 1 {
                     let id = s[..pos].trim().to_string();
                     let label = s[pos + open.len()..end]
                         .trim()
@@ -48,8 +48,6 @@ fn strip_node_token(raw: &str) -> (String, Option<String>) {
                     let key = if id.is_empty() { label.clone() } else { id };
                     return (key, Some(label));
                 }
-            }
-        }
     }
     let id = s.trim_matches('"').to_string();
     (id, None)
@@ -63,12 +61,11 @@ fn split_edge(line: &str) -> Option<(&str, &str, Option<String>)> {
             let lhs = line[..pos].trim();
             let mut rhs = line[pos + arrow.len()..].trim();
             let mut label = None;
-            if let Some(after_pipe) = rhs.strip_prefix('|') {
-                if let Some(end_pipe) = after_pipe.find('|') {
+            if let Some(after_pipe) = rhs.strip_prefix('|')
+                && let Some(end_pipe) = after_pipe.find('|') {
                     label = Some(after_pipe[..end_pipe].trim().to_string());
                     rhs = after_pipe[end_pipe + 1..].trim();
                 }
-            }
             if !lhs.is_empty() && !rhs.is_empty() {
                 return Some((lhs, rhs, label));
             }

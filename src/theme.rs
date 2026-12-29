@@ -717,15 +717,12 @@ pub fn parse_osc_replies(raw: &str) -> TerminalPalette {
                     palette.fg = parse_osc_rgb(rgb_spec);
                 } else if let Some(rgb_spec) = payload.strip_prefix("11;") {
                     palette.bg = parse_osc_rgb(rgb_spec);
-                } else if let Some(rest) = payload.strip_prefix("4;") {
-                    if let Some((idx_str, rgb_spec)) = rest.split_once(';') {
-                        if let Ok(idx) = idx_str.parse::<usize>() {
-                            if idx < 16 {
+                } else if let Some(rest) = payload.strip_prefix("4;")
+                    && let Some((idx_str, rgb_spec)) = rest.split_once(';')
+                        && let Ok(idx) = idx_str.parse::<usize>()
+                            && idx < 16 {
                                 palette.ansi[idx] = parse_osc_rgb(rgb_spec);
                             }
-                        }
-                    }
-                }
                 i = next;
                 continue;
             }

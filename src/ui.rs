@@ -651,14 +651,13 @@ fn render_status_bar(frame: &mut Frame<'_>, area: Rect, app: &App) {
             }
             out.extend(seg);
         }
-        if show_pending {
-            if let Some(c) = app.pending_key {
+        if show_pending
+            && let Some(c) = app.pending_key {
                 out.push(Span::styled(
                     format!(" [{c}]"),
                     base_style.fg(theme.accent).add_modifier(Modifier::BOLD),
                 ));
             }
-        }
         out
     };
 

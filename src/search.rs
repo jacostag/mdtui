@@ -109,11 +109,10 @@ impl FffSearchEngine {
         self.recent_history.insert(0, path.to_path_buf());
         self.recent_history.truncate(100);
 
-        if let Ok(mut guard) = self.frecency.write() {
-            if let Some(ft) = guard.as_mut() {
+        if let Ok(mut guard) = self.frecency.write()
+            && let Some(ft) = guard.as_mut() {
                 let _ = ft.track_access(path);
             }
-        }
     }
 
     pub fn rescan(&self) {
@@ -142,8 +141,8 @@ impl FffSearchEngine {
         config: &Config,
         scope_dir: Option<&Path>,
     ) -> Vec<SearchHit> {
-        if let Ok(picker_guard) = self.picker.read() {
-            if let Some(picker) = picker_guard.as_ref() {
+        if let Ok(picker_guard) = self.picker.read()
+            && let Some(picker) = picker_guard.as_ref() {
                 let qt_guard = self.query_tracker.read().ok();
                 let qt_ref = qt_guard.as_ref().and_then(|g| g.as_ref());
                 let parser = QueryParser::default();
@@ -174,11 +173,10 @@ impl FffSearchEngine {
                         if !config.show_dotfiles && has_hidden_component(&full, &self.root) {
                             return None;
                         }
-                        if let Some(dir) = scope_dir {
-                            if !full.starts_with(dir) {
+                        if let Some(dir) = scope_dir
+                            && !full.starts_with(dir) {
                                 return None;
                             }
-                        }
                         Some(SearchHit {
                             path: full,
                             display: rel,
@@ -192,7 +190,6 @@ impl FffSearchEngine {
                     return hits;
                 }
             }
-        }
 
         // Graceful fallback walk while initial scan is warming up.
         walk_markdown_files(scope_dir.unwrap_or(&self.root), &self.root, config)

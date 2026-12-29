@@ -1030,26 +1030,23 @@ link_spans: Vec::new(),
                             "│ ".to_string()
                         };
                         for (offset, mut code_line) in highlighted.into_iter().enumerate() {
-                            if show_code_line_numbers {
-                                if let Some(first) = code_line.spans.first_mut() {
-                                    if first.content == "│ " {
+                            if show_code_line_numbers
+                                && let Some(first) = code_line.spans.first_mut()
+                                    && first.content == "│ " {
                                         first.content =
                                             format!("│ {:>num_w$} │ ", offset + 1).into();
                                     }
-                                }
-                            }
                             let lines = if wrap_lines {
                                 wrap_styled_line(code_line.spans, max_w, &cont_indent)
                             } else {
                                 vec![code_line]
                             };
                             for (widx, mut wline) in lines.into_iter().enumerate() {
-                                if widx > 0 {
-                                    if let Some(first) = wline.spans.first_mut() {
+                                if widx > 0
+                                    && let Some(first) = wline.spans.first_mut() {
                                         first.style =
                                             Style::default().fg(theme.muted).bg(theme.code_bg);
                                     }
-                                }
                                 let plain = line_plain_text(&wline);
                                 rows.push(VisualRow {
                                     line: highlight_search(wline, query_lower.as_deref(), theme),
@@ -1114,22 +1111,19 @@ link_spans: Vec::new(),
                             if sp.style.fg.is_none() || sp.style.fg == Some(theme.fg) {
                                 sp.style = sp.style.fg(theme.quote).add_modifier(Modifier::ITALIC);
                             }
-                            if let Some(bg) = tint_bg {
-                                if sp.style.bg.is_none() {
+                            if let Some(bg) = tint_bg
+                                && sp.style.bg.is_none() {
                                     sp.style = sp.style.bg(bg);
                                 }
-                            }
                         }
                         let wrapped = wrap_styled_line(line.spans, max_w, "▌ ");
                         let mut span_cursor = 0usize;
                         for (widx, mut wline) in wrapped.into_iter().enumerate() {
-                            if let Some(bg) = tint_bg {
-                                if widx > 0 {
-                                    if let Some(first) = wline.spans.first_mut() {
+                            if let Some(bg) = tint_bg
+                                && widx > 0
+                                    && let Some(first) = wline.spans.first_mut() {
                                         first.style = first.style.fg(bar_color).bg(bg);
                                     }
-                                }
-                            }
                             let plain = line_plain_text(&wline);
                             let row_link_spans = extract_link_spans_for_wrapped(
                                 &wline,
@@ -1417,8 +1411,8 @@ pub fn expand_inline_links(runs: &[StyledRun]) -> Vec<StyledRun> {
     // Merge adjacent plain runs with identical style because pulldown-cmark splits on punctuation (e.g. `[`).
     let mut merged: Vec<StyledRun> = Vec::with_capacity(runs.len());
     for run in runs {
-        if let Some(prev) = merged.last_mut() {
-            if !prev.code
+        if let Some(prev) = merged.last_mut()
+            && !prev.code
                 && !run.code
                 && prev.link.is_none()
                 && run.link.is_none()
@@ -1429,7 +1423,6 @@ pub fn expand_inline_links(runs: &[StyledRun]) -> Vec<StyledRun> {
                 prev.text.push_str(&run.text);
                 continue;
             }
-        }
         merged.push(run.clone());
     }
 
@@ -1734,11 +1727,10 @@ fn wrap_styled_line(
         let tok_w = tok.chars().count();
         if cur_w > 0 && cur_w + tok_w > width {
             // Avoid trailing whitespace at end of wrapped line.
-            if let Some(last) = cur.last() {
-                if last.content.chars().all(char::is_whitespace) {
+            if let Some(last) = cur.last()
+                && last.content.chars().all(char::is_whitespace) {
                     cur.pop();
                 }
-            }
             lines.push(Line::from(std::mem::take(&mut cur)));
             cur_w = 0;
             if !continuation_indent.is_empty() {

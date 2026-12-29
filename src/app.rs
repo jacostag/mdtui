@@ -448,8 +448,8 @@ impl App {
     pub fn tick(&mut self) -> bool {
         let mut dirty = false;
 
-        if let Some(rx) = &self.harper_rx {
-            if let Ok(result) = rx.try_recv() {
+        if let Some(rx) = &self.harper_rx
+            && let Ok(result) = rx.try_recv() {
                 self.harper_loading = false;
                 let matches_active = self
                     .doc
@@ -468,12 +468,11 @@ impl App {
                 self.harper_rx = None;
                 dirty = true;
             }
-        }
 
         // Fire debounced live_grep (~70ms after last keystroke)
-        if let Some((_, _, scheduled)) = &self.pending_grep {
-            if scheduled.elapsed() >= Duration::from_millis(70) {
-                if let Some((query, scope, _)) = self.pending_grep.take() {
+        if let Some((_, _, scheduled)) = &self.pending_grep
+            && scheduled.elapsed() >= Duration::from_millis(70)
+                && let Some((query, scope, _)) = self.pending_grep.take() {
                     let scope_dir = match scope {
                         SearchScope::RootFolder => None,
                         SearchScope::CurrentFolder => Some(self.current_dir.clone()),
@@ -489,8 +488,6 @@ impl App {
                     self.update_search_preview();
                     dirty = true;
                 }
-            }
-        }
 
         let mut reload_active = false;
         let mut rebuild_tree = false;
@@ -609,7 +606,7 @@ impl App {
                     return false;
                 }
                 self.scroll_by(if down { 3 } else { -3 });
-                return true;
+                true
             }
             MouseEventKind::Down(MouseButton::Left) => {
                 if !matches!(self.overlay, Overlay::None) {
@@ -812,14 +809,12 @@ impl App {
             return self.dispatch_key_action(action);
         }
 
-        if !key.modifiers.contains(KeyModifiers::CONTROL) {
-            if let KeyCode::Char(c) = key.code {
-                if self.config.keybindings.is_prefix(c) {
+        if !key.modifiers.contains(KeyModifiers::CONTROL)
+            && let KeyCode::Char(c) = key.code
+                && self.config.keybindings.is_prefix(c) {
                     self.pending_key = Some(c);
                     return AppAction::None;
                 }
-            }
-        }
 
         // Single-key non-remapped global actions
         match key.code {
@@ -1004,12 +999,11 @@ impl App {
                 }
             }
             KeyCode::Char('h') | KeyCode::Left => {
-                if let Some(entry) = self.tree.get(self.tree_selected).cloned() {
-                    if entry.is_dir && self.expanded_dirs.contains(&entry.path) {
+                if let Some(entry) = self.tree.get(self.tree_selected).cloned()
+                    && entry.is_dir && self.expanded_dirs.contains(&entry.path) {
                         self.expanded_dirs.remove(&entry.path);
                         self.rebuild_tree();
                     }
-                }
             }
             _ => {}
         }
@@ -1193,11 +1187,10 @@ impl App {
                                 } else {
                                     'x'
                                 };
-                                if let Ok(raw) = fs::read_to_string(&path) {
-                                    if let Some(updated) =
+                                if let Ok(raw) = fs::read_to_string(&path)
+                                    && let Some(updated) =
                                         replace_task_marker_on_line(&raw, line_no, next)
-                                    {
-                                        if fs::write(&path, updated).is_ok() {
+                                        && fs::write(&path, updated).is_ok() {
                                             items[idx].state = next;
                                             if self
                                                 .doc
@@ -1211,8 +1204,6 @@ impl App {
                                                 *selected = selected.saturating_sub(1);
                                             }
                                         }
-                                    }
-                                }
                             }
                         }
                         _ => {}
@@ -1391,13 +1382,12 @@ impl App {
 
     pub fn open_file(&mut self, path: &Path, target_line: Option<usize>, push_history: bool) {
         let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        if self.config.remember_file_position {
-            if let Some(doc) = &self.doc {
+        if self.config.remember_file_position
+            && let Some(doc) = &self.doc {
                 let prev_key = fs::canonicalize(&doc.path).unwrap_or_else(|_| doc.path.clone());
                 self.file_positions
                     .insert(prev_key, (self.scroll, self.active_row));
             }
-        }
         if push_history {
             self.push_jump_history();
         }
@@ -1432,14 +1422,13 @@ impl App {
 
         if let Some(line) = target_line {
             self.scroll_to_source_line(line);
-        } else if self.config.remember_file_position {
-            if let Some(&(s, a)) = self.file_positions.get(&canonical) {
+        } else if self.config.remember_file_position
+            && let Some(&(s, a)) = self.file_positions.get(&canonical) {
                 let max_idx = self.visual_rows.len().saturating_sub(1);
                 self.scroll = s.min(max_idx);
                 self.active_row = a.min(max_idx);
                 self.sync_outline_to_scroll();
             }
-        }
         if self.harper_enabled {
             self.run_harper_async();
         }
@@ -1759,11 +1748,10 @@ impl App {
             self.search_preview_cache = None;
             return;
         };
-        if let Some((cached_path, cached_line, _)) = &self.search_preview_cache {
-            if *cached_path == path && *cached_line == line {
+        if let Some((cached_path, cached_line, _)) = &self.search_preview_cache
+            && *cached_path == path && *cached_line == line {
                 return;
             }
-        }
         let Ok(raw) = fs::read_to_string(&path) else {
             self.search_preview_cache = None;
             return;
@@ -1984,13 +1972,12 @@ impl App {
             return;
         }
         // Skip blank/padding rows between headings so Outline never jumps back to start mid-document.
-        if let Some(row) = self.visual_rows.get(self.active_row) {
-            if matches!(row.kind, crate::markdown::VisualRowKind::HeadingPad)
-                || row.plain_text.is_empty()
+        if let Some(row) = self.visual_rows.get(self.active_row)
+            && (matches!(row.kind, crate::markdown::VisualRowKind::HeadingPad)
+                || row.plain_text.is_empty())
             {
                 return;
             }
-        }
         let line = self.current_source_line();
         if let Some(idx) = active_outline_index(&doc.headings, line) {
             self.outline_selected = idx;
@@ -2186,8 +2173,8 @@ impl App {
 
     pub fn follow_link(&mut self, link: &str) {
         if let Some(row_str) = link.strip_prefix("heading:") {
-            if let Ok(row_idx) = row_str.parse::<usize>() {
-                if row_idx < self.visual_rows.len() {
+            if let Ok(row_idx) = row_str.parse::<usize>()
+                && row_idx < self.visual_rows.len() {
                     if self.active_row == row_idx {
                         self.toggle_fold_current();
                     } else {
@@ -2197,7 +2184,6 @@ impl App {
                         self.status_message = "Jumped to heading".to_string();
                     }
                 }
-            }
             return;
         }
 
@@ -2253,11 +2239,10 @@ impl App {
         if Path::new(&clean).is_absolute() {
             candidates.push(PathBuf::from(&clean));
         } else {
-            if let Some(doc) = &self.doc {
-                if let Some(parent) = doc.path.parent() {
+            if let Some(doc) = &self.doc
+                && let Some(parent) = doc.path.parent() {
                     candidates.push(parent.join(&clean));
                 }
-            }
             candidates.push(self.root.join(&clean));
         }
 
@@ -2470,12 +2455,11 @@ impl App {
     }
 
     fn copy_to_clipboard(&mut self, text: &str, ok_msg: &str) {
-        if let Some(cb) = &mut self.clipboard {
-            if cb.set_text(text.to_string()).is_ok() {
+        if let Some(cb) = &mut self.clipboard
+            && cb.set_text(text.to_string()).is_ok() {
                 self.status_message = ok_msg.to_string();
                 return;
             }
-        }
         // Fallback: OSC 52 terminal clipboard escape sequence (works over SSH/headless Wayland).
         use std::io::Write;
         let osc52 = format_osc52(text);
@@ -2542,7 +2526,7 @@ fn load_svg_image(path: &Path) -> Option<image::DynamicImage> {
     resvg::render(&tree, transform, &mut pixmap.as_mut());
     // Un-premultiply RGBA pixels for `image::RgbaImage`.
     let mut rgba = pixmap.take();
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         let a = px[3] as u32;
         if a > 0 && a < 255 {
             px[0] = ((px[0] as u32 * 255 + a / 2) / a).min(255) as u8;
@@ -2641,13 +2625,12 @@ pub fn percent_decode(s: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(h), Some(l)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+        if bytes[i] == b'%' && i + 2 < bytes.len()
+            && let (Some(h), Some(l)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
                 out.push((h << 4) | l);
                 i += 3;
                 continue;
             }
-        }
         out.push(bytes[i]);
         i += 1;
     }

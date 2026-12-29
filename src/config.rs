@@ -200,6 +200,7 @@ impl Default for KittyConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+#[derive(Default)]
 pub struct EditorConfig {
     /// Explicit Markdown editor command (falls back to $EDITOR, then $VISUAL, then nvim/vim/nano).
     pub markdown_editor: Option<String>,
@@ -207,14 +208,6 @@ pub struct EditorConfig {
     pub args_template: Option<Vec<String>>,
 }
 
-impl Default for EditorConfig {
-    fn default() -> Self {
-        Self {
-            markdown_editor: None,
-            args_template: None,
-        }
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -538,17 +531,13 @@ impl KeybindingsConfig {
     }
 
     pub fn match_action(&self, pending: Option<char>, key: KeyEvent) -> Option<KeyAction> {
-        if pending.is_some() && self.fold_level_prefix.contains("..") {
-            if let Some((start, end)) = parse_prefix_range(&self.fold_level_prefix) {
-                if pending == Some(start.0) {
-                    if let KeyCode::Char(c) = key.code {
-                        if c >= start.1 && c <= end && !key.modifiers.contains(KeyModifiers::CONTROL) {
+        if pending.is_some() && self.fold_level_prefix.contains("..")
+            && let Some((start, end)) = parse_prefix_range(&self.fold_level_prefix)
+                && pending == Some(start.0)
+                    && let KeyCode::Char(c) = key.code
+                        && c >= start.1 && c <= end && !key.modifiers.contains(KeyModifiers::CONTROL) {
                             return c.to_digit(10).map(|d| KeyAction::FoldLevel(d as u8));
                         }
-                    }
-                }
-            }
-        }
         for (spec, action) in self.bindings() {
             if spec_matches(spec, pending, key) {
                 return Some(action);

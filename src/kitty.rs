@@ -198,11 +198,9 @@ pub fn load_gif_animation(path: &Path, id: u32) -> Option<GifAnimation> {
         }
         let frame = frame_res.ok()?;
         let (numer, denom) = frame.delay().numer_denom_ms();
-        let delay_ms = if denom == 0 {
-            100
-        } else {
-            (numer / denom).max(MIN_GIF_DELAY_MS)
-        };
+        let delay_ms = numer
+            .checked_div(denom)
+            .map_or(100, |d| d.max(MIN_GIF_DELAY_MS));
         let buf = frame.into_buffer();
         if width == 0 {
             width = buf.width();
