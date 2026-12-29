@@ -59,9 +59,12 @@ jobs:
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "macos-arm64"
+          cache-on-failure: true
 
-      - name: Run unit tests (native Apple Silicon)
-        run: cargo test --locked --target aarch64-apple-darwin
+      - name: Run unit tests (native Apple Silicon, release profile)
+        run: cargo test --release --locked --target aarch64-apple-darwin
 
       - name: Build release binary
         run: cargo build --release --locked --target aarch64-apple-darwin
@@ -85,6 +88,16 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${{ needs.meta.outputs.tag }}"
+          for attempt in $(seq 1 80); do
+            if gh release view "${TAG}" >/dev/null 2>&1; then
+              break
+            fi
+            if [[ "${attempt}" -eq 80 ]]; then
+              echo "Timed out waiting for GitHub Release ${TAG} to be created" >&2
+              exit 1
+            fi
+            sleep 15
+          done
           gh release upload "${TAG}" release-packages/* --clobber
 
       - name: Upload artifact for Homebrew tap
@@ -115,6 +128,9 @@ jobs:
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "macos-x86_64"
+          cache-on-failure: true
 
       - name: Build release binary
         run: cargo build --release --locked --target x86_64-apple-darwin
@@ -138,6 +154,16 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${{ needs.meta.outputs.tag }}"
+          for attempt in $(seq 1 80); do
+            if gh release view "${TAG}" >/dev/null 2>&1; then
+              break
+            fi
+            if [[ "${attempt}" -eq 80 ]]; then
+              echo "Timed out waiting for GitHub Release ${TAG} to be created" >&2
+              exit 1
+            fi
+            sleep 15
+          done
           gh release upload "${TAG}" release-packages/* --clobber
 
       - name: Upload artifact for Homebrew tap
