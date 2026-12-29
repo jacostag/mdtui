@@ -23,6 +23,9 @@ jobs:
   meta:
     name: Extract & Verify Version
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
@@ -62,6 +65,15 @@ jobs:
             echo "skip=${SKIP}"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Dispatch macOS release builds (non-blocking)
+        if: steps.ver.outputs.skip != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.ver.outputs.tag }}"
+          gh workflow run release-macos.yml --ref main --field tag="${TAG}" \
+            || echo "Warning: could not dispatch release-macos.yml; trigger it manually if needed."
+
   build-linux-x86_64:
     name: Build & Package (x86_64-unknown-linux-gnu)
     needs: meta
@@ -72,11 +84,12 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-unknown-linux-gnu
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "linux-x86_64"
+          cache-on-failure: true
 
       - name: Install system build dependencies
         run: |
@@ -94,17 +107,17 @@ jobs:
             libxcb-shape0-dev \
             libxcb-xfixes0-dev
 
-      - name: Run unit tests
-        run: cargo test --locked --target x86_64-unknown-linux-gnu
+      - name: Run unit tests (release profile)
+        run: cargo test --release --locked
 
       - name: Build release binary (default features incl. Harper)
-        run: cargo build --release --locked --target x86_64-unknown-linux-gnu
+        run: cargo build --release --locked
 
       - name: Verify stripped release binary
         shell: bash
         run: |
           set -euo pipefail
-          BIN="target/x86_64-unknown-linux-gnu/release/mdtui"
+          BIN="target/release/mdtui"
           INFO="$(file "$BIN")"
           echo "$INFO"
           grep -q "stripped" <<< "$INFO"
@@ -113,14 +126,30 @@ jobs:
             exit 1
           fi
 
+      - name: Cache nfpm
+        id: nfpm-cache
+        uses: actions/cache@v4
+        with:
+          path: nfpm-bin
+          key: nfpm-${{ runner.os }}-2.49.2
+
       - name: Install nfpm
         env:
           NFPM_VERSION: "2.49.2"
         run: |
           set -euo pipefail
-          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz" | tar -xz -C /tmp nfpm
-          sudo install -m755 /tmp/nfpm /usr/local/bin/nfpm
+          if [[ "${{ steps.nfpm-cache.outputs.cache-hit }}" != "true" ]]; then
+            mkdir -p nfpm-bin
+            curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz" | tar -xz -C nfpm-bin nfpm
+          fi
+          sudo install -m755 nfpm-bin/nfpm /usr/local/bin/nfpm
           nfpm --version
+
+      - name: Cache AppImage tools
+        uses: actions/cache@v4
+        with:
+          path: appimage-tools
+          key: linuxdeploy-${{ runner.os }}-continuous
 
       - name: Package tar.gz, deb, rpm, Arch pkg.tar.zst, and AppImage
         shell: bash
@@ -132,7 +161,7 @@ jobs:
           mkdir -p "release-packages" "dist/${PKG_NAME}/packaging" "dist/${PKG_NAME}/scripts" "dist/${PKG_NAME}/assets/icons"
 
           # Tarball archive
-          cp "target/x86_64-unknown-linux-gnu/release/mdtui" "dist/${PKG_NAME}/"
+          cp "target/release/mdtui" "dist/${PKG_NAME}/"
           cp README.md LICENSE config.example.toml "dist/${PKG_NAME}/"
           cp packaging/mdtui.desktop "dist/${PKG_NAME}/packaging/"
           cp scripts/set-default-md.sh "dist/${PKG_NAME}/scripts/"
@@ -150,7 +179,7 @@ jobs:
           chmod +x packaging/appimage/build-appimage.sh
           ./packaging/appimage/build-appimage.sh \
             "${VERSION}" \
-            "target/x86_64-unknown-linux-gnu/release/mdtui" \
+            "target/release/mdtui" \
             "release-packages"
 
           ls -lh release-packages/
@@ -182,7 +211,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          pacman -Syu --noconfirm --needed base-devel curl tar gzip
+          pacman -Sy --noconfirm --needed base-devel curl tar gzip
 
           VERSION="${{ needs.meta.outputs.version }}"
           TAG="${{ needs.meta.outputs.tag }}"
@@ -226,7 +255,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      actions: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
@@ -291,6 +319,9 @@ jobs:
           if gh release view "${TAG}" >/dev/null 2>&1; then
             EXISTING="$(gh release view "${TAG}" --json assets --jq '.assets[].name')"
             for asset in ${EXISTING}; do
+              if [[ "${asset}" == *apple-darwin* ]]; then
+                continue
+              fi
               if [[ ! -f "release-packages/${asset}" ]]; then
                 gh release delete-asset "${TAG}" "${asset}" --yes
               fi
@@ -309,14 +340,6 @@ jobs:
               --latest \
               --notes-file /tmp/release-notes.md
           fi
-
-      - name: Dispatch macOS release builds (non-blocking)
-        shell: bash
-        run: |
-          set -euo pipefail
-          TAG="${{ needs.meta.outputs.tag }}"
-          gh workflow run release-macos.yml --ref main --field tag="${TAG}" \
-            || echo "Warning: could not dispatch release-macos.yml; trigger it manually if needed."
 
   aur-publish:
     name: Publish AUR Packages (optional)

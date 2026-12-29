@@ -2,7 +2,7 @@
 set -euo pipefail
 
 VERSION="${1:-}"
-BIN_PATH="${2:-target/x86_64-unknown-linux-gnu/release/mdtui}"
+BIN_PATH="${2:-target/release/mdtui}"
 OUT_DIR="${3:-release-packages}"
 
 if [[ -z "${VERSION}" ]]; then
