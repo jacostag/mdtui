@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde::{Deserialize, Serialize};
 
 /// Top-level XDG TOML configuration (`~/.config/mdtui/config.toml`).
@@ -249,6 +250,7 @@ pub struct KeybindingsConfig {
     pub unfold_all: String,
     pub fold_level_prefix: String,
     pub toggle_harper: String,
+    pub reload_config: String,
     pub open_editor: String,
     pub yank_section: String,
     pub theme_picker: String,
@@ -285,6 +287,7 @@ impl Default for KeybindingsConfig {
             unfold_all: "zR".to_string(),
             fold_level_prefix: "z1..z4".to_string(),
             toggle_harper: "SPC g".to_string(),
+            reload_config: "SPC r".to_string(),
             open_editor: "e".to_string(),
             yank_section: "Y".to_string(),
             theme_picker: "SPC t".to_string(),
@@ -432,6 +435,7 @@ impl Config {
             (format!("{} / {}", kb.fold_all, kb.unfold_all), "Fold all / unfold all"),
             (kb.fold_level_prefix.clone(), "Fold to heading level 1..4"),
             (kb.toggle_harper.clone(), "Toggle Harper grammar & spell check"),
+            (kb.reload_config.clone(), "Reload config.toml"),
             (kb.open_editor.clone(), "Open file in editor at current line"),
             (kb.yank_section.clone(), "Yank current section to clipboard"),
             (kb.theme_picker.clone(), "Open live theme picker"),
@@ -453,4 +457,185 @@ fn find_fallback_editor() -> String {
         }
     }
     "vi".to_string()
+}
+
+/// Logical actions wired from `[keybindings]` in `config.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyAction {
+    Quit,
+    Help,
+    ToggleSidebar,
+    ToggleOutline,
+    ToggleDotfiles,
+    FindFiles,
+    LiveGrep,
+    RecentFiles,
+    TasksView,
+    SearchInFile,
+    NextMatch,
+    PrevMatch,
+    FoldToggle,
+    FoldAll,
+    UnfoldAll,
+    FoldLevel(u8),
+    ToggleHarper,
+    ReloadConfig,
+    OpenEditor,
+    YankSection,
+    ThemePicker,
+    HistoryBack,
+    HistoryForward,
+    Top,
+    Bottom,
+    LinkHints,
+    NextHeader,
+    PrevHeader,
+    CenterCursor,
+    ScrollViewportDown,
+    ScrollViewportUp,
+}
+
+impl KeybindingsConfig {
+    fn bindings(&self) -> [(&str, KeyAction); 30] {
+        [
+            (&self.quit, KeyAction::Quit),
+            (&self.help, KeyAction::Help),
+            (&self.toggle_sidebar, KeyAction::ToggleSidebar),
+            (&self.toggle_outline, KeyAction::ToggleOutline),
+            (&self.toggle_dotfiles, KeyAction::ToggleDotfiles),
+            (&self.find_files, KeyAction::FindFiles),
+            (&self.live_grep, KeyAction::LiveGrep),
+            (&self.recent_files, KeyAction::RecentFiles),
+            (&self.tasks_view, KeyAction::TasksView),
+            (&self.search_in_file, KeyAction::SearchInFile),
+            (&self.next_match, KeyAction::NextMatch),
+            (&self.prev_match, KeyAction::PrevMatch),
+            (&self.fold_toggle, KeyAction::FoldToggle),
+            (&self.fold_all, KeyAction::FoldAll),
+            (&self.unfold_all, KeyAction::UnfoldAll),
+            (&self.toggle_harper, KeyAction::ToggleHarper),
+            (&self.reload_config, KeyAction::ReloadConfig),
+            (&self.open_editor, KeyAction::OpenEditor),
+            (&self.yank_section, KeyAction::YankSection),
+            (&self.theme_picker, KeyAction::ThemePicker),
+            (&self.history_back, KeyAction::HistoryBack),
+            (&self.history_forward, KeyAction::HistoryForward),
+            (&self.top, KeyAction::Top),
+            (&self.bottom, KeyAction::Bottom),
+            (&self.link_hints, KeyAction::LinkHints),
+            (&self.next_header, KeyAction::NextHeader),
+            (&self.prev_header, KeyAction::PrevHeader),
+            (&self.center_cursor, KeyAction::CenterCursor),
+            (&self.scroll_viewport_down, KeyAction::ScrollViewportDown),
+            (&self.scroll_viewport_up, KeyAction::ScrollViewportUp),
+        ]
+    }
+
+    pub fn match_action(&self, pending: Option<char>, key: KeyEvent) -> Option<KeyAction> {
+        if pending.is_some() && self.fold_level_prefix.contains("..") {
+            if let Some((start, end)) = parse_prefix_range(&self.fold_level_prefix) {
+                if pending == Some(start.0) {
+                    if let KeyCode::Char(c) = key.code {
+                        if c >= start.1 && c <= end && !key.modifiers.contains(KeyModifiers::CONTROL) {
+                            return c.to_digit(10).map(|d| KeyAction::FoldLevel(d as u8));
+                        }
+                    }
+                }
+            }
+        }
+        for (spec, action) in self.bindings() {
+            if spec_matches(spec, pending, key) {
+                return Some(action);
+            }
+        }
+        None
+    }
+
+    pub fn is_prefix(&self, ch: char) -> bool {
+        if parse_prefix_range(&self.fold_level_prefix).is_some_and(|((p, _), _)| p == ch) {
+            return true;
+        }
+        self.bindings().into_iter().any(|(spec, _)| {
+            spec.split(" / ").any(|alt| {
+                let alt = alt.trim();
+                if let Some(rest) = alt.strip_prefix("SPC ") {
+                    return ch == ' ' && !rest.is_empty();
+                }
+                !alt.starts_with("Ctrl+") && alt.chars().count() == 2 && alt.starts_with(ch)
+            })
+        })
+    }
+}
+
+fn parse_prefix_range(spec: &str) -> Option<((char, char), char)> {
+    let (lhs, rhs) = spec.split_once("..")?;
+    let mut lc = lhs.trim().chars();
+    let p = lc.next()?;
+    let start = lc.next()?;
+    let end = rhs.trim().chars().nth(1).or_else(|| rhs.trim().chars().next())?;
+    Some(((p, start), end))
+}
+
+fn spec_matches(spec: &str, pending: Option<char>, key: KeyEvent) -> bool {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    spec.split(" / ").any(|alt| {
+        let alt = alt.trim();
+        if let Some(rest) = alt.strip_prefix("Ctrl+") {
+            return pending.is_none()
+                && ctrl
+                && rest.chars().count() == 1
+                && matches!(key.code, KeyCode::Char(c) if c.eq_ignore_ascii_case(&rest.chars().next().unwrap()));
+        }
+        if let Some(rest) = alt.strip_prefix("SPC ") {
+            return pending == Some(' ')
+                && !ctrl
+                && rest.chars().count() == 1
+                && key.code == KeyCode::Char(rest.chars().next().unwrap());
+        }
+        let mut chars = alt.chars();
+        match (chars.next(), chars.next(), chars.next()) {
+            (Some(c), None, None) => pending.is_none() && !ctrl && key.code == KeyCode::Char(c),
+            (Some(p), Some(k), None) => pending == Some(p) && !ctrl && key.code == KeyCode::Char(k),
+            _ => false,
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keybindings_dispatch_defaults_and_custom_remaps() {
+        let kb = KeybindingsConfig::default();
+        let ctrl_b = KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL);
+        let key_e = KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE);
+        assert_eq!(kb.match_action(None, ctrl_b), Some(KeyAction::ToggleSidebar));
+        assert_eq!(kb.match_action(Some(' '), key_e), Some(KeyAction::ToggleSidebar));
+        assert_eq!(
+            kb.match_action(Some('z'), KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE)),
+            Some(KeyAction::FoldLevel(2))
+        );
+        assert!(kb.is_prefix('f'));
+        assert!(kb.is_prefix(' '));
+
+        let custom = KeybindingsConfig {
+            quit: "Q".into(),
+            find_files: "sf".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            custom.match_action(None, KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)),
+            None
+        );
+        assert_eq!(
+            custom.match_action(None, KeyEvent::new(KeyCode::Char('Q'), KeyModifiers::NONE)),
+            Some(KeyAction::Quit)
+        );
+        assert!(custom.is_prefix('s'));
+        assert_eq!(
+            custom.match_action(Some('s'), KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)),
+            Some(KeyAction::FindFiles)
+        );
+    }
 }

@@ -11,7 +11,7 @@ use ratatui::text::Line;
 use ratatui_image::picker::Picker;
 use ratatui_image::protocol::StatefulProtocol;
 
-use crate::config::Config;
+use crate::config::{Config, KeyAction};
 use crate::harper::{self, LintDiagnostic, LintResult};
 use crate::kitty::KittyCapabilities;
 use crate::markdown::{DocBlock, ParsedDocument, VisualRow};
@@ -209,6 +209,7 @@ pub struct App {
 
     // File watcher
     watcher: Option<FileWatcher>,
+    config_watcher: Option<FileWatcher>,
 
     // Pending multi-key vim prefix (`g`, `f`, `z`, ` `, `]`, `[`)
     pub pending_key: Option<char>,
@@ -273,6 +274,10 @@ impl App {
 
         let search_engine = Some(FffSearchEngine::new(root.clone()));
         let watcher = FileWatcher::start(&root);
+        let config_watcher = Config::config_path()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .filter(|d| d.exists())
+            .and_then(|d| FileWatcher::start(&d));
         let sidebar_open = if initial_file.is_some() {
             false
         } else {
@@ -323,6 +328,7 @@ impl App {
             image_picker,
             image_cache: HashMap::new(),
             watcher,
+            config_watcher,
             pending_key: None,
             link_hints_active: false,
             link_hint_input: String::new(),
@@ -404,6 +410,7 @@ impl App {
             image_picker,
             image_cache: HashMap::new(),
             watcher: None,
+            config_watcher: None,
             pending_key: None,
             link_hints_active: false,
             link_hint_input: String::new(),
@@ -509,6 +516,19 @@ impl App {
         if reload_active {
             self.reload_active_file();
             dirty = true;
+        }
+
+        if let (Some(cw), Some(cfg_path)) = (&self.config_watcher, Config::config_path()) {
+            let mut should_reload_cfg = false;
+            while let Some(ev) = cw.try_recv() {
+                if matches!(ev, WatchEvent::FileModified(ref p) if p == &cfg_path) {
+                    should_reload_cfg = true;
+                }
+            }
+            if should_reload_cfg {
+                self.reload_config();
+                dirty = true;
+            }
         }
 
         dirty
@@ -735,19 +755,11 @@ impl App {
             return self.handle_overlay_key(key);
         }
 
-        // Global Ctrl shortcuts
+        // Global Ctrl shortcuts not represented in [keybindings]
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             match key.code {
                 KeyCode::Char('c') => return AppAction::Quit,
-                KeyCode::Char('b') => {
-                    self.toggle_sidebar();
-                    return AppAction::None;
-                }
-                KeyCode::Char('o') => {
-                    self.jump_back();
-                    return AppAction::None;
-                }
-                KeyCode::Char('i') | KeyCode::Char('p') | KeyCode::Tab => {
+                KeyCode::Tab => {
                     self.jump_forward();
                     return AppAction::None;
                 }
@@ -757,14 +769,6 @@ impl App {
                 }
                 KeyCode::Char('u') => {
                     self.scroll_by(-((self.viewport_height / 2).max(1) as isize));
-                    return AppAction::None;
-                }
-                KeyCode::Char('e') => {
-                    self.scroll_viewport_only(1);
-                    return AppAction::None;
-                }
-                KeyCode::Char('y') => {
-                    self.scroll_viewport_only(-1);
                     return AppAction::None;
                 }
                 KeyCode::Char('h') => {
@@ -779,94 +783,33 @@ impl App {
             }
         }
 
-        // Handle pending multi-key sequences (`g`, `f`, `z`, ` `, `]`, `[`)
+        // Handle pending multi-key sequences (`g`, `f`, `z`, ` `, `]`, `[`, or remapped prefixes)
         if let Some(prefix) = self.pending_key.take() {
-            match (prefix, key.code) {
-                ('g', KeyCode::Char('g')) => {
-                    self.scroll = 0;
-                    self.active_row = 0;
-                    self.sync_outline_to_scroll();
-                    return AppAction::None;
-                }
-                ('g', KeyCode::Char('o')) => {
-                    self.toggle_outline();
-                    return AppAction::None;
-                }
-                ('f', KeyCode::Char('f')) => {
-                    self.open_search(SearchMode::Files);
-                    return AppAction::None;
-                }
-                ('f', KeyCode::Char('g')) => {
-                    self.open_search(SearchMode::Grep);
-                    return AppAction::None;
-                }
-                ('f', KeyCode::Char('r')) => {
-                    self.open_search(SearchMode::Recent);
-                    return AppAction::None;
-                }
-                ('f', KeyCode::Char('t')) => {
-                    self.open_tasks_view();
-                    return AppAction::None;
-                }
-                ('f', KeyCode::Char('l')) => {
-                    self.activate_link_hints();
-                    return AppAction::None;
-                }
-                ('z', KeyCode::Char('a')) => {
-                    self.toggle_fold_current();
-                    return AppAction::None;
-                }
-                ('z', KeyCode::Char('M')) => {
-                    self.fold_all();
-                    return AppAction::None;
-                }
-                ('z', KeyCode::Char('R')) => {
-                    self.unfold_all();
-                    return AppAction::None;
-                }
-                ('z', KeyCode::Char('z')) => {
-                    self.center_cursor();
-                    return AppAction::None;
-                }
-                ('z', KeyCode::Char(c @ '1'..='4')) => {
-                    let level = c.to_digit(10).unwrap_or(1) as u8;
-                    self.fold_to_level(level);
-                    return AppAction::None;
-                }
-                (']', KeyCode::Char(']')) => {
-                    self.jump_next_header();
-                    return AppAction::None;
-                }
-                ('[', KeyCode::Char('[')) => {
-                    self.jump_prev_header();
-                    return AppAction::None;
-                }
-                (' ', KeyCode::Char(' ')) => {
-                    self.jump_next_header();
-                    return AppAction::None;
-                }
-                (' ', KeyCode::Char('e')) => {
-                    self.toggle_sidebar();
-                    return AppAction::None;
-                }
-                (' ', KeyCode::Char('g')) => {
-                    self.toggle_harper();
-                    return AppAction::None;
-                }
-                (' ', KeyCode::Char('t')) => {
-                    self.open_theme_picker();
-                    return AppAction::None;
-                }
-                (' ', KeyCode::Char('x')) => {
-                    self.open_tasks_view();
-                    return AppAction::None;
-                }
-                _ => {}
+            if (prefix, key.code) == (' ', KeyCode::Char(' ')) {
+                self.jump_next_header();
+                return AppAction::None;
+            }
+            if let Some(action) = self.config.keybindings.match_action(Some(prefix), key) {
+                return self.dispatch_key_action(action);
             }
             return AppAction::None;
         }
 
-        // Single-key global actions
+        // Configurable bindings from [keybindings]
+        if let Some(action) = self.config.keybindings.match_action(None, key) {
+            return self.dispatch_key_action(action);
+        }
+
+        if !key.modifiers.contains(KeyModifiers::CONTROL) {
+            if let KeyCode::Char(c) = key.code {
+                if self.config.keybindings.is_prefix(c) {
+                    self.pending_key = Some(c);
+                    return AppAction::None;
+                }
+            }
+        }
+
+        // Single-key non-remapped global actions
         match key.code {
             KeyCode::Tab => {
                 if !self.toggle_task_at_cursor(true) {
@@ -876,79 +819,6 @@ impl App {
             }
             KeyCode::BackTab => {
                 self.cycle_pane(false);
-                return AppAction::None;
-            }
-            KeyCode::Char('q') => return AppAction::Quit,
-            KeyCode::Char('?') => {
-                self.overlay = Overlay::Help;
-                return AppAction::None;
-            }
-            KeyCode::Char('g') => {
-                self.pending_key = Some('g');
-                return AppAction::None;
-            }
-            KeyCode::Char('f') => {
-                self.pending_key = Some('f');
-                return AppAction::None;
-            }
-            KeyCode::Char('z') => {
-                self.pending_key = Some('z');
-                return AppAction::None;
-            }
-            KeyCode::Char(' ') => {
-                self.pending_key = Some(' ');
-                return AppAction::None;
-            }
-            KeyCode::Char(']') => {
-                self.pending_key = Some(']');
-                return AppAction::None;
-            }
-            KeyCode::Char('[') => {
-                self.pending_key = Some('[');
-                return AppAction::None;
-            }
-            KeyCode::Char('t') => {
-                self.toggle_outline();
-                return AppAction::None;
-            }
-            KeyCode::Char('.') => {
-                self.config.show_dotfiles = !self.config.show_dotfiles;
-                self.rebuild_tree();
-                self.status_message = if self.config.show_dotfiles {
-                    "Showing dotfiles".to_string()
-                } else {
-                    "Hiding dotfiles".to_string()
-                };
-                return AppAction::None;
-            }
-            KeyCode::Char('/') => {
-                self.overlay = Overlay::InFileSearch {
-                    query: self.in_file_query.clone().unwrap_or_default(),
-                    prev_query: self.in_file_query.clone(),
-                    prev_scroll: self.scroll,
-                };
-                return AppAction::None;
-            }
-            KeyCode::Char('n') => {
-                self.jump_search_match(true);
-                return AppAction::None;
-            }
-            KeyCode::Char('N') => {
-                self.jump_search_match(false);
-                return AppAction::None;
-            }
-            KeyCode::Char('e') => {
-                if let Some(doc) = &self.doc {
-                    let line = self.current_source_line();
-                    return AppAction::OpenEditor {
-                        path: doc.path.clone(),
-                        line,
-                    };
-                }
-                return AppAction::None;
-            }
-            KeyCode::Char('Y') => {
-                self.yank_current_section();
                 return AppAction::None;
             }
             KeyCode::Char('v') if self.active_pane == Pane::Viewer => {
@@ -989,10 +859,6 @@ impl App {
                 self.yank_visual_selection();
                 return AppAction::None;
             }
-            KeyCode::Char('G') => {
-                self.scroll_to_bottom();
-                return AppAction::None;
-            }
             _ => {}
         }
 
@@ -1004,6 +870,81 @@ impl App {
         }
 
         AppAction::None
+    }
+
+    fn dispatch_key_action(&mut self, action: KeyAction) -> AppAction {
+        match action {
+            KeyAction::Quit => return AppAction::Quit,
+            KeyAction::Help => self.overlay = Overlay::Help,
+            KeyAction::ToggleSidebar => self.toggle_sidebar(),
+            KeyAction::ToggleOutline => self.toggle_outline(),
+            KeyAction::ToggleDotfiles => {
+                self.config.show_dotfiles = !self.config.show_dotfiles;
+                self.rebuild_tree();
+                self.status_message = if self.config.show_dotfiles {
+                    "Showing dotfiles".to_string()
+                } else {
+                    "Hiding dotfiles".to_string()
+                };
+            }
+            KeyAction::FindFiles => self.open_search(SearchMode::Files),
+            KeyAction::LiveGrep => self.open_search(SearchMode::Grep),
+            KeyAction::RecentFiles => self.open_search(SearchMode::Recent),
+            KeyAction::TasksView => self.open_tasks_view(),
+            KeyAction::SearchInFile => {
+                self.overlay = Overlay::InFileSearch {
+                    query: self.in_file_query.clone().unwrap_or_default(),
+                    prev_query: self.in_file_query.clone(),
+                    prev_scroll: self.scroll,
+                };
+            }
+            KeyAction::NextMatch => self.jump_search_match(true),
+            KeyAction::PrevMatch => self.jump_search_match(false),
+            KeyAction::FoldToggle => self.toggle_fold_current(),
+            KeyAction::FoldAll => self.fold_all(),
+            KeyAction::UnfoldAll => self.unfold_all(),
+            KeyAction::FoldLevel(level) => self.fold_to_level(level),
+            KeyAction::ToggleHarper => self.toggle_harper(),
+            KeyAction::ReloadConfig => self.reload_config(),
+            KeyAction::OpenEditor => {
+                if let Some(doc) = &self.doc {
+                    let line = self.current_source_line();
+                    return AppAction::OpenEditor {
+                        path: doc.path.clone(),
+                        line,
+                    };
+                }
+            }
+            KeyAction::YankSection => self.yank_current_section(),
+            KeyAction::ThemePicker => self.open_theme_picker(),
+            KeyAction::HistoryBack => self.jump_back(),
+            KeyAction::HistoryForward => self.jump_forward(),
+            KeyAction::Top => {
+                self.scroll = 0;
+                self.active_row = 0;
+                self.sync_outline_to_scroll();
+            }
+            KeyAction::Bottom => self.scroll_to_bottom(),
+            KeyAction::LinkHints => self.activate_link_hints(),
+            KeyAction::NextHeader => self.jump_next_header(),
+            KeyAction::PrevHeader => self.jump_prev_header(),
+            KeyAction::CenterCursor => self.center_cursor(),
+            KeyAction::ScrollViewportDown => self.scroll_viewport_only(1),
+            KeyAction::ScrollViewportUp => self.scroll_viewport_only(-1),
+        }
+        AppAction::None
+    }
+
+    pub fn reload_config(&mut self) {
+        let new_config = Config::load();
+        self.theme = Theme::by_name(&new_config.theme).with_overrides(&new_config.theme_overrides);
+        self.kitty = KittyCapabilities::detect(new_config.kitty.text_sizing, new_config.kitty.images);
+        self.config = new_config;
+        self.code_cache.clear();
+        self.rebuild_tree();
+        self.rebuild_visual_rows();
+        self.needs_terminal_clear = true;
+        self.status_message = "Config reloaded".to_string();
     }
 
     fn handle_sidebar_key(&mut self, key: KeyEvent) {
@@ -2244,13 +2185,7 @@ impl App {
         }
 
         if link.starts_with("http://") || link.starts_with("https://") {
-            match std::process::Command::new("xdg-open")
-                .arg(link)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-            {
+            match open_external(link) {
                 Ok(_) => self.status_message = format!("Opened link: {link}"),
                 Err(e) => self.status_message = format!("Failed to open link ({e}): {link}"),
             }
@@ -2330,13 +2265,7 @@ impl App {
                         self.jump_to_heading_anchor(&anchor);
                     }
                 } else if is_external_open_ext(&candidate) {
-                    match std::process::Command::new("xdg-open")
-                        .arg(&candidate)
-                        .stdin(std::process::Stdio::null())
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .spawn()
-                    {
+                    match open_external(&candidate) {
                         Ok(_) => {
                             self.status_message =
                                 format!("Opened externally: {}", candidate.display())
@@ -2770,6 +2699,16 @@ fn base64_encode(input: &[u8]) -> String {
         });
     }
     out
+}
+
+fn open_external(target: impl AsRef<std::ffi::OsStr>) -> std::io::Result<std::process::Child> {
+    let cmd = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    std::process::Command::new(cmd)
+        .arg(target)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
 }
 
 #[cfg(test)]
