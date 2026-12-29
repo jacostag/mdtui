@@ -1,0 +1,82 @@
+name: CI Build & Tests
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint Workflows, Scripts & Manifests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Lint GitHub Actions workflows (actionlint)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+          ./actionlint
+
+      - name: Lint shell scripts (shellcheck)
+        shell: bash
+        run: |
+          set -euo pipefail
+          shellcheck scripts/*.sh packaging/appimage/*.sh
+
+      - name: Validate YAML manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -c '
+          import glob, yaml
+          for p in sorted(glob.glob(".github/**/*.yml", recursive=True)):
+              with open(p, encoding="utf-8") as f:
+                  yaml.safe_load(f)
+              print("OK:", p)
+          '
+
+  test:
+    name: Build, Test & Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install system build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            cmake \
+            pkg-config \
+            libssl-dev \
+            libx11-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev
+
+      - name: Run unit tests
+        run: cargo test --locked
+
+      - name: Run clippy
+        run: cargo clippy --all-targets --locked
