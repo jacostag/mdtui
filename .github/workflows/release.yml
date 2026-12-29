@@ -2,11 +2,8 @@ name: Release Linux x86_64
 
 on:
   push:
-    branches:
-      - main
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
+    tags:
+      - "v*.*.*"
   workflow_dispatch:
     inputs:
       rebuild_existing:
@@ -23,27 +20,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-linux-x86_64:
-    name: Build & Package (x86_64-unknown-linux-gnu)
+  meta:
+    name: Extract & Verify Version
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      skip: ${{ steps.ver.outputs.skip }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
+      - uses: actions/checkout@v5
 
-      - name: Read version and check immutability
-        id: meta
+      - id: ver
         shell: bash
         run: |
           set -euo pipefail
           VERSION="$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)"
+          if [[ -z "${VERSION}" ]]; then
+            echo "Failed to extract version from Cargo.toml" >&2
+            exit 1
+          fi
           TAG="v${VERSION}"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" != "${TAG}" ]]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match Cargo.toml version ${TAG}" >&2
+            exit 1
+          fi
 
           SKIP="false"
           if gh release view "${TAG}" >/dev/null 2>&1; then
@@ -53,20 +56,29 @@ jobs:
               SKIP="true"
             fi
           fi
-          echo "skip=${SKIP}" >> "$GITHUB_OUTPUT"
+          {
+            echo "version=${VERSION}"
+            echo "tag=${TAG}"
+            echo "skip=${SKIP}"
+          } >> "$GITHUB_OUTPUT"
+
+  build-linux-x86_64:
+    name: Build & Package (x86_64-unknown-linux-gnu)
+    needs: meta
+    if: needs.meta.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
 
       - name: Install Rust toolchain
-        if: steps.meta.outputs.skip != 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-gnu
 
       - name: Cache Cargo dependencies
-        if: steps.meta.outputs.skip != 'true'
         uses: Swatinem/rust-cache@v2
 
       - name: Install system build dependencies
-        if: steps.meta.outputs.skip != 'true'
         run: |
           set -euo pipefail
           sudo apt-get update
@@ -83,15 +95,12 @@ jobs:
             libxcb-xfixes0-dev
 
       - name: Run unit tests
-        if: steps.meta.outputs.skip != 'true'
-        run: cargo test --target x86_64-unknown-linux-gnu
+        run: cargo test --locked --target x86_64-unknown-linux-gnu
 
       - name: Build release binary (default features incl. Harper)
-        if: steps.meta.outputs.skip != 'true'
-        run: cargo build --release --target x86_64-unknown-linux-gnu
+        run: cargo build --release --locked --target x86_64-unknown-linux-gnu
 
       - name: Verify stripped release binary
-        if: steps.meta.outputs.skip != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -105,7 +114,6 @@ jobs:
           fi
 
       - name: Install nfpm
-        if: steps.meta.outputs.skip != 'true'
         env:
           NFPM_VERSION: "2.49.2"
         run: |
@@ -114,13 +122,12 @@ jobs:
           sudo install -m755 /tmp/nfpm /usr/local/bin/nfpm
           nfpm --version
 
-      - name: Package tar.gz, deb, rpm, and Arch pkg.tar.zst
-        if: steps.meta.outputs.skip != 'true'
+      - name: Package tar.gz, deb, rpm, Arch pkg.tar.zst, and AppImage
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="${{ steps.meta.outputs.version }}"
-          TAG="${{ steps.meta.outputs.tag }}"
+          VERSION="${{ needs.meta.outputs.version }}"
+          TAG="${{ needs.meta.outputs.tag }}"
           PKG_NAME="mdtui-${TAG}-x86_64-unknown-linux-gnu"
           mkdir -p "release-packages" "dist/${PKG_NAME}/packaging" "dist/${PKG_NAME}/scripts" "dist/${PKG_NAME}/assets/icons"
 
@@ -139,26 +146,160 @@ jobs:
           nfpm package --config /tmp/nfpm.yaml --packager rpm --target "release-packages/mdtui-${VERSION}-1.x86_64.rpm"
           nfpm package --config /tmp/nfpm.yaml --packager archlinux --target "release-packages/mdtui-${VERSION}-1-x86_64.pkg.tar.zst"
 
-          # Relative checksums for all artifacts
-          (cd release-packages && sha256sum -- * > /tmp/SHA256SUMS.txt && mv /tmp/SHA256SUMS.txt SHA256SUMS.txt)
+          # AppImage
+          chmod +x packaging/appimage/build-appimage.sh
+          ./packaging/appimage/build-appimage.sh \
+            "${VERSION}" \
+            "target/x86_64-unknown-linux-gnu/release/mdtui" \
+            "release-packages"
+
           ls -lh release-packages/
 
-      - name: Extract release notes and publish GitHub Release
-        if: steps.meta.outputs.skip != 'true'
+      - name: Upload release packages artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: release-packages
+          path: release-packages/*
+          if-no-files-found: error
+
+  aur-pkgbuilds:
+    name: Generate AUR PKGBUILDs & .SRCINFO
+    needs: [meta, build-linux-x86_64]
+    if: needs.meta.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download release packages
+        uses: actions/download-artifact@v5
+        with:
+          name: release-packages
+          path: release-packages
+
+      - name: Render PKGBUILDs and .SRCINFO
         shell: bash
         run: |
           set -euo pipefail
-          TAG="${{ steps.meta.outputs.tag }}"
-          awk -v ver="${TAG}" '
+          pacman -Syu --noconfirm --needed base-devel curl tar gzip
+
+          VERSION="${{ needs.meta.outputs.version }}"
+          TAG="${{ needs.meta.outputs.tag }}"
+          TARBALL="release-packages/mdtui-${TAG}-x86_64-unknown-linux-gnu.tar.gz"
+          BIN_SHA="$(sha256sum "${TARBALL}" | awk '{print $1}')"
+
+          SRC_URL="https://github.com/${{ github.repository }}/archive/refs/tags/${TAG}.tar.gz"
+          if curl -fsSL -o /tmp/src.tar.gz "${SRC_URL}"; then
+            SRC_SHA="$(sha256sum /tmp/src.tar.gz | awk '{print $1}')"
+          else
+            SRC_SHA="SKIP"
+          fi
+
+          mkdir -p aur-pkgbuilds/aur-mdtui aur-pkgbuilds/aur-mdtui-bin
+          sed -e "s/@VERSION@/${VERSION}/g" -e "s/@SHA256@/${SRC_SHA}/g" \
+            packaging/aur/PKGBUILD.src.in > aur-pkgbuilds/aur-mdtui/PKGBUILD
+          sed -e "s/@VERSION@/${VERSION}/g" -e "s/@SHA256@/${BIN_SHA}/g" \
+            packaging/aur/PKGBUILD.bin.in > aur-pkgbuilds/aur-mdtui-bin/PKGBUILD
+
+          # makepkg refuses to run as root
+          useradd -m builder
+          chown -R builder:builder aur-pkgbuilds
+          for pkg in aur-mdtui aur-mdtui-bin; do
+            su - builder -c "cd '${PWD}/aur-pkgbuilds/${pkg}' && makepkg --printsrcinfo > .SRCINFO"
+          done
+
+          tar -C aur-pkgbuilds -czf "mdtui-${VERSION}-aur-pkgbuilds.tar.gz" aur-mdtui aur-mdtui-bin
+          ls -lh "mdtui-${VERSION}-aur-pkgbuilds.tar.gz"
+
+      - name: Upload AUR PKGBUILDs artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: aur-pkgbuilds
+          path: mdtui-${{ needs.meta.outputs.version }}-aur-pkgbuilds.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [meta, build-linux-x86_64, aur-pkgbuilds]
+    if: needs.meta.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download release packages
+        uses: actions/download-artifact@v5
+        with:
+          name: release-packages
+          path: release-packages
+
+      - name: Download AUR PKGBUILDs
+        uses: actions/download-artifact@v5
+        with:
+          name: aur-pkgbuilds
+          path: release-packages
+
+      - name: Generate SHA256SUMS.txt and release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.meta.outputs.version }}"
+          TAG="${{ needs.meta.outputs.tag }}"
+
+          rm -f release-packages/SHA256SUMS.txt
+          (cd release-packages && sha256sum -- * > /tmp/SHA256SUMS.txt && mv /tmp/SHA256SUMS.txt SHA256SUMS.txt)
+          ls -lh release-packages/
+
+          CHANGELOG_SECTION="$(awk -v ver="${TAG}" '
             $0 ~ "^## \\[" ver "\\]" { found=1; next }
             found && /^## \[/ { exit }
             found { print }
-          ' CHANGELOG.md > /tmp/release-notes.md
-          test -s /tmp/release-notes.md || { echo "Missing CHANGELOG.md section for ${TAG}" >&2; exit 1; }
+          ' CHANGELOG.md)"
+          test -n "${CHANGELOG_SECTION}" || { echo "Missing CHANGELOG.md section for ${TAG}" >&2; exit 1; }
 
+          {
+            echo "Precompiled Linux \`x86_64\` release packages for **Mdtui ${TAG}**."
+            echo ""
+            echo "### What's Changed"
+            echo "${CHANGELOG_SECTION}"
+            echo ""
+            cat <<EOF
+          ### Included Packages
+          - **AppImage**: \`mdtui-${VERSION}-x86_64.AppImage\`
+          - **Debian / Ubuntu**: \`mdtui_${VERSION}_amd64.deb\`
+          - **Fedora**: \`mdtui-${VERSION}-1.x86_64.rpm\`
+          - **Arch Linux**: \`mdtui-${VERSION}-1-x86_64.pkg.tar.zst\`
+          - **AUR PKGBUILDs + \`.SRCINFO\`**: \`mdtui-${VERSION}-aur-pkgbuilds.tar.gz\`
+          - **Generic tarball**: \`mdtui-${TAG}-x86_64-unknown-linux-gnu.tar.gz\`
+          - **Nix Flake**: \`nix run github:${GH_REPO}/${TAG}\`
+          - **Checksums**: \`SHA256SUMS.txt\`
+          EOF
+          } > /tmp/release-notes.md
+
+      - name: Publish immutable Latest release
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.meta.outputs.tag }}"
           if gh release view "${TAG}" >/dev/null 2>&1; then
+            EXISTING="$(gh release view "${TAG}" --json assets --jq '.assets[].name')"
+            for asset in ${EXISTING}; do
+              if [[ ! -f "release-packages/${asset}" ]]; then
+                gh release delete-asset "${TAG}" "${asset}" --yes
+              fi
+            done
             gh release upload "${TAG}" release-packages/* --clobber
-            gh release edit "${TAG}" --draft=false --prerelease=false --latest --notes-file /tmp/release-notes.md
+            gh release edit "${TAG}" \
+              --title "Mdtui ${TAG}" \
+              --notes-file /tmp/release-notes.md \
+              --draft=false \
+              --prerelease=false \
+              --latest
           else
             gh release create "${TAG}" release-packages/* \
               --target "${GITHUB_SHA}" \

@@ -1,0 +1,29 @@
+# Maintainer: jacostag <5092159+jacostag@users.noreply.github.com>
+pkgname=mdtui-bin
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Fast terminal Markdown viewer & searcher built with Ratatui, fff-search, Kitty OSC 66/graphics, folding, and Harper (prebuilt binary)'
+arch=('x86_64')
+url='https://github.com/jacostag/mdtui'
+license=('GPL-3.0-or-later')
+provides=('mdtui')
+conflicts=('mdtui')
+options=('!debug' 'strip')
+depends=('glibc' 'gcc-libs')
+optdepends=(
+  'xdg-utils: set mdtui as default Markdown viewer'
+  'kitty: native OSC 66 text sizing and graphics protocol support'
+)
+source=("https://github.com/jacostag/mdtui/releases/download/v${pkgver}/mdtui-v${pkgver}-x86_64-unknown-linux-gnu.tar.gz")
+sha256sums=('@SHA256@')
+
+package() {
+  local dir="${srcdir}/mdtui-v${pkgver}-x86_64-unknown-linux-gnu"
+  install -Dm755 "${dir}/mdtui" "${pkgdir}/usr/bin/mdtui"
+  install -Dm644 "${dir}/packaging/mdtui.desktop" "${pkgdir}/usr/share/applications/mdtui.desktop"
+  install -Dm644 "${dir}/assets/icons/mdtui-256.png" "${pkgdir}/usr/share/icons/hicolor/256x256/apps/mdtui.png"
+  install -Dm644 "${dir}/assets/icons/mdtui-64.png" "${pkgdir}/usr/share/icons/hicolor/64x64/apps/mdtui.png"
+  install -Dm644 "${dir}/README.md" "${pkgdir}/usr/share/doc/mdtui/README.md"
+  install -Dm644 "${dir}/config.example.toml" "${pkgdir}/usr/share/doc/mdtui/config.example.toml"
+  install -Dm644 "${dir}/LICENSE" "${pkgdir}/usr/share/licenses/mdtui/LICENSE"
+}

@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest a feature, shortcut, or packaging improvement for Mdtui.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do that feels awkward or missing today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should it work from a user's perspective?
+    validations:
+      required: false

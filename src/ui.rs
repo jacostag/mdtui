@@ -271,11 +271,23 @@ fn render_viewer(frame: &mut Frame<'_>, area: Rect, app: &mut App) -> Vec<Osc66O
     let mut cursor_pos: Option<(u16, u16)> = None;
 
     let mut visible_lines: Vec<Line<'static>> = Vec::with_capacity(visible_count);
+    let selection_range = if app.active_pane == Pane::Viewer {
+        app.visual_selection_range()
+    } else {
+        None
+    };
     for (idx, row) in app.visual_rows[start..end].iter().enumerate() {
         let abs_idx = start + idx;
         let screen_row = inner.y + idx as u16;
         let is_active = abs_idx == app.active_row && app.active_pane == Pane::Viewer;
-        let row_bg = if is_active { active_bg } else { None };
+        let in_selection = selection_range.is_some_and(|(s, e)| abs_idx >= s && abs_idx <= e);
+        let row_bg = if in_selection {
+            Some(app.theme.selection_bg)
+        } else if is_active {
+            active_bg
+        } else {
+            None
+        };
         let gutter_style = match row_bg {
             Some(bg) => Style::default().fg(app.theme.accent).bg(bg),
             None => Style::default().fg(app.theme.accent),
@@ -286,6 +298,7 @@ fn render_viewer(frame: &mut Frame<'_>, area: Rect, app: &mut App) -> Vec<Osc66O
                     Some(bg) => Span::styled("  ", Style::default().bg(bg)),
                     None => Span::raw("  "),
                 },
+                _ if in_selection => Span::styled("▌ ", gutter_style),
                 _ if is_active && cursor_cfg.show_indicator => Span::styled("▍ ", gutter_style),
                 _ => match row_bg {
                     Some(bg) => Span::styled("  ", Style::default().bg(bg)),
