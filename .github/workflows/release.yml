@@ -128,7 +128,7 @@ jobs:
 
       - name: Cache nfpm
         id: nfpm-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: nfpm-bin
           key: nfpm-${{ runner.os }}-2.49.2
@@ -146,7 +146,7 @@ jobs:
           nfpm --version
 
       - name: Cache AppImage tools
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: appimage-tools
           key: linuxdeploy-${{ runner.os }}-continuous
