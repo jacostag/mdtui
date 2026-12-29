@@ -64,14 +64,14 @@ Real captures running `mdtui docs` inside **Kitty** (default **Catppuccin Mocha*
   - `Tab` / `Ctrl+s` inside pickers toggles scope between **DIR** and **ROOT**
 - **Kitty Protocols (with graceful fallbacks)**:
   - **Text Sizing (`OSC 66`)**: H1–H6 headings render at configurable scales (`H1=3`, `H2=2`, `H3=2 (3/4)`, `H4–H6=1`) with literal `#` hashes hidden.
-  - **Graphics Protocol**: Local images render inline via `ratatui-image`, capped to a configurable % of viewport height; unsupported terminals display clean alt-text placeholders.
-- **Rich Markdown &amp; Navigation**: GFM tables, nested &amp; 4-state task lists (`[ ]`, `[x]`, `[?]`, `[/]`), syntax-highlighted fenced code blocks (`syntect`) with line wrapping and line numbers, GitHub callouts, YAML frontmatter, clickable links, `fl` link &amp; heading hints, relative `.md` &amp; `[[wikilink]]` navigation, and `Ctrl+o` / `Ctrl+p` (`Ctrl+i`) jump history.
+  - **Graphics Protocol**: Local PNG/JPEG/WebP, **SVG/SVGZ** (`resvg`, system fonts, transparent background), and **animated GIF** images (Kitty/Ghostty animation with 64-frame / 16 MB cap and static first-frame fallback) render inline, capped to a configurable % of viewport height; unsupported terminals display clean alt-text placeholders.
+- **Rich Markdown &amp; Navigation**: GFM tables, nested &amp; 4-state task lists (`[ ]`, `[x]`, `[?]`, `[/]`), syntax-highlighted fenced code blocks (`syntect`) with line wrapping and line numbers, pure-Rust **Unicode Mermaid diagrams** (`flowchart`/`graph`, `sequenceDiagram`; unsupported blocks fall back to `mermaid · raw`), GitHub callouts, YAML frontmatter, clickable links, `fl` link &amp; heading hints, relative `.md` &amp; `[[wikilink]]` navigation, and `Ctrl+o` / `Ctrl+p` (`Ctrl+i`) jump history.
 - **Virtual Tasks View (`ft` / `SPC x`)**: Browse tasks across the current folder and subdirectories, filter by `All` / `Open` / `Done` (`f`), jump to any task's source file and line (`o`), toggle done/undone (`Enter`), or cycle all four states (`Tab`) directly in the original files.
 - **Text Selection &amp; Copy**: Hold `Shift` and drag for native terminal selection, or use in-app visual mode (`v` / `V`, move with `j`/`k`, copy with `y` / `Enter` via system clipboard with **OSC 52** fallback for SSH/Wayland, `Esc` to cancel). Press `Y` to yank the current section.
 - **Hierarchical Folding**: `za` toggle section, `zM` fold all, `zR` unfold all, `z1`–`z4` fold to heading level.
 - **Offline Harper Grammar &amp; Spell Checking (`SPC g`)**: Enabled by default via `harper-core` (zero external binary required) with inline underlines, quick-fix writeback (`Enter`), and a persistent user dictionary (`a`).
 - **Editor Integration (`e`)**: Launches `config.editor.markdown_editor` → `$EDITOR` → `$VISUAL` → `nvim`/`vim`/`nano` at the current line and auto-reloads on exit.
-- **10 Built-in Themes (`SPC t`)**: Catppuccin Mocha/Latte, Tokyo Night, Gruvbox Dark, Nord, Dracula, Rosé Pine, One Dark, Solarized Dark/Light.
+- **10 Built-in Themes (`SPC t`) + Terminal Theme**: Catppuccin Mocha/Latte, Tokyo Night, Gruvbox Dark, Nord, Dracula, Rosé Pine, One Dark, Solarized Dark/Light, or match your terminal's palette via OSC 4/10/11 (`use_terminal_theme = true` in `config.toml`).
 
 ## Install
 
@@ -84,15 +84,15 @@ All precompiled Linux (`x86_64`) and macOS (`arm64` &amp; `x86_64`) releases are
 brew install jacostag/tap/mdtui
 
 # Or download a prebuilt tarball directly from Releases
-# Apple Silicon: mdtui-v0.5.0-aarch64-apple-darwin.tar.gz
-# Intel:         mdtui-v0.5.0-x86_64-apple-darwin.tar.gz
+# Apple Silicon: mdtui-v0.6.0-aarch64-apple-darwin.tar.gz
+# Intel:         mdtui-v0.6.0-x86_64-apple-darwin.tar.gz
 ```
 
 ### AppImage (Portable, Any Distro)
 
 ```bash
-chmod +x mdtui-0.5.0-x86_64.AppImage
-./mdtui-0.5.0-x86_64.AppImage
+chmod +x mdtui-0.6.0-x86_64.AppImage
+./mdtui-0.6.0-x86_64.AppImage
 ```
 
 ### Nix Flake (`x86_64-linux` &amp; `aarch64-linux`)
@@ -107,31 +107,31 @@ nix develop github:jacostag/mdtui
 
 ```bash
 # Prebuilt package from Releases
-sudo pacman -U ./mdtui-0.5.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./mdtui-0.6.0-1-x86_64.pkg.tar.zst
 
 # Or build locally with PKGBUILD
 cd packaging/arch && makepkg -si
 ```
 
-Each release also attaches AUR-ready `PKGBUILD` + `.SRCINFO` files for `mdtui` and `mdtui-bin` (`mdtui-0.5.0-aur-pkgbuilds.tar.gz`).
+Each release also attaches AUR-ready `PKGBUILD` + `.SRCINFO` files for `mdtui` and `mdtui-bin` (`mdtui-0.6.0-aur-pkgbuilds.tar.gz`).
 
 ### Fedora (`.rpm`)
 
 ```bash
-sudo dnf install ./mdtui-0.5.0-1.x86_64.rpm
+sudo dnf install ./mdtui-0.6.0-1.x86_64.rpm
 ```
 
 ### Debian / Ubuntu (`.deb`)
 
 ```bash
-sudo apt install ./mdtui_0.5.0_amd64.deb
+sudo apt install ./mdtui_0.6.0_amd64.deb
 ```
 
 ### Generic Tarball (`.tar.gz`)
 
 ```bash
-tar -xzf mdtui-v0.5.0-x86_64-unknown-linux-gnu.tar.gz
-cd mdtui-v0.5.0-x86_64-unknown-linux-gnu
+tar -xzf mdtui-v0.6.0-x86_64-unknown-linux-gnu.tar.gz
+cd mdtui-v0.6.0-x86_64-unknown-linux-gnu
 install -Dm755 mdtui ~/.local/bin/mdtui
 ```
 

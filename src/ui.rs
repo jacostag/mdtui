@@ -404,8 +404,11 @@ fn render_viewer(frame: &mut Frame<'_>, area: Rect, app: &mut App) -> Vec<Osc66O
     }
 
     // Draw Kitty graphics images into reserved placeholder rects
+    app.gif_overlays.clear();
     for (rect, path) in image_draws {
-        if let Some(proto) = app.ensure_image_protocol(&path) {
+        if app.ensure_gif_animation(&path).is_some() {
+            app.gif_overlays.push(crate::kitty::GifOverlay { rect, path });
+        } else if let Some(proto) = app.ensure_image_protocol(&path) {
             let widget = StatefulImage::default();
             frame.render_stateful_widget(widget, rect, proto);
         }

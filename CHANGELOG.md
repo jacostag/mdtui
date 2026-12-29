@@ -2,6 +2,12 @@
 
 All noticeable changes to **Mdtui** are summarized here in plain English.
 
+## [v0.6.0] - 2026-12-29
+- **Terminal theme via OSC 4, 10, and 11**: Added `use_terminal_theme = false` in `config.toml` to query your terminal's foreground, background, and ANSI 0–15 palette once at startup (interactive TUI only, zero new deps). Automatically detects light/dark backgrounds, derives UI shades, falls back to `config.theme` when unsupported or for missing ANSI slots, keeps `theme_overrides`, and respects `--theme` and theme picker selections.
+- **Unicode Mermaid diagrams**: Added a pure-Rust renderer for fenced `mermaid` blocks (`flowchart` / `graph` in `TD`/`TB`/`BT`/`LR`/`RL` and `sequenceDiagram`) styled with the active theme in both TUI and `--preview`/pager modes. Controlled with `render_mermaid = true`; unsupported or unparseable blocks fall back to raw highlighted code (`mermaid · raw`).
+- **SVG visualization**: Added pure-Rust SVG/SVGZ rasterization via `resvg` (system fonts, transparent background, capped at 1024px wide) through the existing image pipeline when `kitty.images` is enabled.
+- **Animated GIF support**: Added Kitty graphics protocol animation playback for multi-frame GIFs (capped at 64 frames / 16 MB decoded, minimum 20ms delay), falling back cleanly to the static first frame on single-frame GIFs, oversized animations, or terminals without Kitty/Ghostty animation support.
+
 ## [v0.5.0] - 2026-12-29
 - **Real keybinding remapping**: `[keybindings]` in `config.toml` now drives actual input dispatch in `mdtui` (not just the `?` help overlay), including single keys, `Ctrl+` chords, `SPC` sequences, two-key prefixes, and `z1..z4` ranges.
 - **Live config hot-reload**: Saving `config.toml` reloads themes, Kitty settings, and keybindings automatically without restarting; you can also reload manually with `SPC r`.

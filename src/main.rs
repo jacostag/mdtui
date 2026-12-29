@@ -3,6 +3,7 @@ mod config;
 mod harper;
 mod kitty;
 mod markdown;
+mod mermaid;
 mod preview;
 mod search;
 mod theme;
@@ -93,6 +94,7 @@ fn main() -> Result<()> {
 
     if let Some(ref theme_name) = cli.theme {
         config.theme = theme_name.clone();
+        config.use_terminal_theme = false;
     }
 
     let stdin_is_dash = cli.path.as_os_str() == "-";
@@ -278,8 +280,13 @@ fn run_event_loop(
                     osc66_overlays = ui::render(frame, app);
                 })?;
             }
-            // Emit deferred Kitty OSC 66 text-sizing sequences after Ratatui flushes its grid.
+            // Emit deferred Kitty OSC 66 text-sizing sequences and GIF animations after Ratatui flushes its grid.
             let _ = kitty::flush_osc66_overlays(&osc66_overlays);
+            for overlay in &app.gif_overlays {
+                if let Some(anim) = app.gif_cache.get(&overlay.path).and_then(Option::as_ref) {
+                    let _ = kitty::draw_kitty_animation(overlay.rect, anim);
+                }
+            }
             if sync {
                 let mut out = io::stdout().lock();
                 let _ = out.write_all(b"\x1b[?2026l");

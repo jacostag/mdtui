@@ -739,6 +739,7 @@ impl ParsedDocument {
         code_cache: &mut HashMap<(usize, String), Vec<Line<'static>>>,
         show_code_line_numbers: bool,
         wrap_lines: bool,
+        render_mermaid: bool,
     ) -> Vec<VisualRow> {
         let mut rows = Vec::new();
         let mut folded_level: Option<u8> = None;
@@ -972,10 +973,23 @@ link_spans: Vec::new(),
                     }
                 }
                 DocBlock::CodeBlock { lang, code, .. } => {
-                    let header_label = lang
+                    let is_mermaid = lang
                         .as_deref()
-                        .map(|l| format!("┌─ {l} "))
-                        .unwrap_or_else(|| "┌─ code ".to_string());
+                        .is_some_and(|l| l.eq_ignore_ascii_case("mermaid"));
+                    let rendered_mermaid = if render_mermaid && is_mermaid {
+                        crate::mermaid::render_mermaid(code, theme)
+                    } else {
+                        None
+                    };
+                    let header_label = if rendered_mermaid.is_some() {
+                        "┌─ mermaid ".to_string()
+                    } else if is_mermaid && render_mermaid {
+                        "┌─ mermaid · raw ".to_string()
+                    } else {
+                        lang.as_deref()
+                            .map(|l| format!("┌─ {l} "))
+                            .unwrap_or_else(|| "┌─ code ".to_string())
+                    };
                     let pad = "─".repeat(max_w.saturating_sub(header_label.chars().count() + 1));
                     rows.push(VisualRow {
                         line: Line::from(Span::styled(
@@ -986,45 +1000,15 @@ link_spans: Vec::new(),
                         block_index: block_idx,
                         kind: VisualRowKind::Normal,
                         links: Vec::new(),
-link_spans: Vec::new(),
+                        link_spans: Vec::new(),
                         plain_text: header_label,
                     });
 
-                    let cache_key = (block_idx, theme.name.to_string());
-                    let highlighted = code_cache
-                        .entry(cache_key)
-                        .or_insert_with(|| highlight_code(code, lang.as_deref(), theme))
-                        .clone();
-                    let num_w = highlighted.len().max(1).to_string().len();
-                    let cont_indent = if show_code_line_numbers {
-                        format!("│ {} │ ", " ".repeat(num_w))
-                    } else {
-                        "│ ".to_string()
-                    };
-                    for (offset, mut code_line) in highlighted.into_iter().enumerate() {
-                        if show_code_line_numbers {
-                            if let Some(first) = code_line.spans.first_mut() {
-                                if first.content == "│ " {
-                                    first.content =
-                                        format!("│ {:>num_w$} │ ", offset + 1).into();
-                                }
-                            }
-                        }
-                        let lines = if wrap_lines {
-                            wrap_styled_line(code_line.spans, max_w, &cont_indent)
-                        } else {
-                            vec![code_line]
-                        };
-                        for (widx, mut wline) in lines.into_iter().enumerate() {
-                            if widx > 0 {
-                                if let Some(first) = wline.spans.first_mut() {
-                                    first.style =
-                                        Style::default().fg(theme.muted).bg(theme.code_bg);
-                                }
-                            }
-                            let plain = line_plain_text(&wline);
+                    if let Some(diagram_lines) = rendered_mermaid {
+                        for (offset, dline) in diagram_lines.into_iter().enumerate() {
+                            let plain = line_plain_text(&dline);
                             rows.push(VisualRow {
-                                line: highlight_search(wline, query_lower.as_deref(), theme),
+                                line: highlight_search(dline, query_lower.as_deref(), theme),
                                 source_line: src_line + offset + 1,
                                 block_index: block_idx,
                                 kind: VisualRowKind::Normal,
@@ -1032,6 +1016,51 @@ link_spans: Vec::new(),
                                 link_spans: Vec::new(),
                                 plain_text: plain,
                             });
+                        }
+                    } else {
+                        let cache_key = (block_idx, theme.name.to_string());
+                        let highlighted = code_cache
+                            .entry(cache_key)
+                            .or_insert_with(|| highlight_code(code, lang.as_deref(), theme))
+                            .clone();
+                        let num_w = highlighted.len().max(1).to_string().len();
+                        let cont_indent = if show_code_line_numbers {
+                            format!("│ {} │ ", " ".repeat(num_w))
+                        } else {
+                            "│ ".to_string()
+                        };
+                        for (offset, mut code_line) in highlighted.into_iter().enumerate() {
+                            if show_code_line_numbers {
+                                if let Some(first) = code_line.spans.first_mut() {
+                                    if first.content == "│ " {
+                                        first.content =
+                                            format!("│ {:>num_w$} │ ", offset + 1).into();
+                                    }
+                                }
+                            }
+                            let lines = if wrap_lines {
+                                wrap_styled_line(code_line.spans, max_w, &cont_indent)
+                            } else {
+                                vec![code_line]
+                            };
+                            for (widx, mut wline) in lines.into_iter().enumerate() {
+                                if widx > 0 {
+                                    if let Some(first) = wline.spans.first_mut() {
+                                        first.style =
+                                            Style::default().fg(theme.muted).bg(theme.code_bg);
+                                    }
+                                }
+                                let plain = line_plain_text(&wline);
+                                rows.push(VisualRow {
+                                    line: highlight_search(wline, query_lower.as_deref(), theme),
+                                    source_line: src_line + offset + 1,
+                                    block_index: block_idx,
+                                    kind: VisualRowKind::Normal,
+                                    links: Vec::new(),
+                                    link_spans: Vec::new(),
+                                    plain_text: plain,
+                                });
+                            }
                         }
                     }
                     let footer = "└".to_string() + &"─".repeat(max_w.saturating_sub(2));
@@ -2011,6 +2040,7 @@ mod tests {
             &mut cache,
             true,
             true,
+            true,
         );
         assert!(scaled[0].plain_text.contains("Title"));
         assert!(!scaled[0].plain_text.contains('#'));
@@ -2026,6 +2056,7 @@ mod tests {
             None,
             &[],
             &mut cache,
+            true,
             true,
             true,
         );
@@ -2112,6 +2143,7 @@ mod tests {
             &mut cache,
             true,
             true,
+            true,
         );
         assert!(with_nums.iter().any(|r| r.plain_text.contains("│ 1 │")));
 
@@ -2127,6 +2159,7 @@ mod tests {
             &[],
             &mut cache,
             false,
+            true,
             true,
         );
         assert!(no_nums.iter().all(|r| !r.plain_text.contains("│ 1 │")));
@@ -2153,6 +2186,7 @@ mod tests {
             &[],
             &mut cache,
             false,
+            true,
             true,
         );
         let link_row = rows
@@ -2221,10 +2255,10 @@ mod tests {
         let mut cache = HashMap::new();
 
         let wrapped = doc.render_visual_rows(
-            &theme, &HashSet::new(), &scales, false, false, 0, 40, None, &[], &mut cache, true, true,
+            &theme, &HashSet::new(), &scales, false, false, 0, 40, None, &[], &mut cache, true, true, true,
         );
         let unwrapped = doc.render_visual_rows(
-            &theme, &HashSet::new(), &scales, false, false, 0, 40, None, &[], &mut cache, true, false,
+            &theme, &HashSet::new(), &scales, false, false, 0, 40, None, &[], &mut cache, true, false, true,
         );
         assert!(wrapped.len() > unwrapped.len());
         let cont = wrapped

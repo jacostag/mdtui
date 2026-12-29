@@ -1,6 +1,16 @@
 use std::collections::HashMap;
+use std::io::Write;
+use std::time::{Duration, Instant};
 
 use ratatui::style::Color;
+
+/// Terminal colors queried via OSC 10 (fg), OSC 11 (bg), and OSC 4 (ANSI 0..15).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TerminalPalette {
+    pub fg: Option<Color>,
+    pub bg: Option<Color>,
+    pub ansi: [Option<Color>; 16],
+}
 
 /// Built-in and customizable color palette for Mdtui.
 #[derive(Debug, Clone)]
@@ -102,6 +112,76 @@ impl Theme {
             }
         }
         self
+    }
+
+    pub fn from_terminal_palette(palette: &TerminalPalette, fallback: &Theme) -> Self {
+        let (Some(fg), Some(bg)) = (palette.fg, palette.bg) else {
+            return fallback.clone();
+        };
+        let is_light = is_light_color(bg);
+        let slot = |i: usize, fb: Color| palette.ansi[i].unwrap_or(fb);
+        let mix = |a: Color, b: Color, t: f32| blend_colors(a, b, t).unwrap_or(b);
+
+        let red = slot(1, fallback.caution);
+        let green = slot(2, fallback.tip);
+        let yellow = slot(3, fallback.warning);
+        let blue = slot(4, fallback.accent);
+        let magenta = slot(5, fallback.important);
+        let cyan = slot(6, fallback.link);
+        let bright_red = slot(9, red);
+        let bright_green = slot(10, green);
+        let bright_yellow = slot(11, yellow);
+        let bright_blue = slot(12, blue);
+        let bright_magenta = slot(13, magenta);
+        let bright_cyan = slot(14, cyan);
+
+        let bg_alt = mix(fg, bg, if is_light { 0.05 } else { 0.04 });
+        let code_bg = mix(fg, bg, if is_light { 0.07 } else { 0.08 });
+        let border = mix(fg, bg, if is_light { 0.22 } else { 0.20 });
+        let selection_bg = mix(fg, bg, if is_light { 0.14 } else { 0.16 });
+        let muted = mix(fg, bg, 0.45);
+        let status_bg = bg_alt;
+        let status_fg = mix(fg, bg, 0.85);
+
+        Self {
+            name: "terminal",
+            display_name: "Terminal",
+            is_light,
+            bg,
+            bg_alt,
+            fg,
+            muted,
+            border,
+            border_focused: bright_magenta,
+            selection_bg,
+            selection_fg: fg,
+            accent: bright_blue,
+            headings: [
+                bright_red,
+                bright_yellow,
+                yellow,
+                bright_green,
+                bright_blue,
+                bright_magenta,
+            ],
+            link: bright_cyan,
+            code_fg: green,
+            code_bg,
+            quote: muted,
+            list_marker: magenta,
+            task_done: green,
+            note: blue,
+            tip: green,
+            important: magenta,
+            warning: yellow,
+            caution: red,
+            search_match_bg: bright_yellow,
+            search_match_fg: bg,
+            lint_error: bright_red,
+            lint_warn: yellow,
+            status_bg,
+            status_fg,
+        }
     }
 
     pub fn heading_color(&self, level: u8) -> Color {
@@ -568,6 +648,176 @@ pub fn parse_hex(input: &str) -> Option<Color> {
     Some(rgb(val))
 }
 
+/// Blend `alpha` of `a` into `(1 - alpha)` of `b`.
+fn blend_colors(a: Color, b: Color, alpha: f32) -> Option<Color> {
+    let (Color::Rgb(ar, ag, ab), Color::Rgb(br, bg, bb)) = (a, b) else {
+        return None;
+    };
+    let inv = 1.0 - alpha;
+    let r = (ar as f32 * alpha + br as f32 * inv).round().clamp(0.0, 255.0) as u8;
+    let g = (ag as f32 * alpha + bg as f32 * inv).round().clamp(0.0, 255.0) as u8;
+    let b = (ab as f32 * alpha + bb as f32 * inv).round().clamp(0.0, 255.0) as u8;
+    Some(Color::Rgb(r, g, b))
+}
+
+fn is_light_color(color: Color) -> bool {
+    let Color::Rgb(r, g, b) = color else {
+        return false;
+    };
+    // Perceived luminance (Rec. 601)
+    (0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32) > 128.0
+}
+
+/// Parse an X11-style `rgb:R/G/B` channel string (1..=4 hex digits per channel).
+fn parse_osc_rgb(spec: &str) -> Option<Color> {
+    let rest = spec.strip_prefix("rgb:")?;
+    let mut parts = rest.split('/');
+    let r = parse_osc_channel(parts.next()?)?;
+    let g = parse_osc_channel(parts.next()?)?;
+    let b = parse_osc_channel(parts.next()?)?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(Color::Rgb(r, g, b))
+}
+
+fn parse_osc_channel(hex: &str) -> Option<u8> {
+    if hex.is_empty() || hex.len() > 4 {
+        return None;
+    }
+    let val = u16::from_str_radix(hex, 16).ok()?;
+    let max = ((1u32 << (hex.len() * 4)) - 1) as f32;
+    Some(((val as f32 / max) * 255.0).round().clamp(0.0, 255.0) as u8)
+}
+
+/// Parse concatenated OSC 4/10/11 replies terminated by BEL (`\x07`) or ST (`\x1b\\`).
+pub fn parse_osc_replies(raw: &str) -> TerminalPalette {
+    let mut palette = TerminalPalette::default();
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] == 0x1b && bytes[i + 1] == b']' {
+            let start = i + 2;
+            let mut end = start;
+            let mut next = bytes.len();
+            while end < bytes.len() {
+                if bytes[end] == 0x07 {
+                    next = end + 1;
+                    break;
+                }
+                if bytes[end] == 0x1b && end + 1 < bytes.len() && bytes[end + 1] == b'\\' {
+                    next = end + 2;
+                    break;
+                }
+                end += 1;
+            }
+            if end < bytes.len() {
+                let payload = &raw[start..end];
+                if let Some(rgb_spec) = payload.strip_prefix("10;") {
+                    palette.fg = parse_osc_rgb(rgb_spec);
+                } else if let Some(rgb_spec) = payload.strip_prefix("11;") {
+                    palette.bg = parse_osc_rgb(rgb_spec);
+                } else if let Some(rest) = payload.strip_prefix("4;") {
+                    if let Some((idx_str, rgb_spec)) = rest.split_once(';') {
+                        if let Ok(idx) = idx_str.parse::<usize>() {
+                            if idx < 16 {
+                                palette.ansi[idx] = parse_osc_rgb(rgb_spec);
+                            }
+                        }
+                    }
+                }
+                i = next;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    palette
+}
+
+fn contains_da1_reply(buf: &[u8]) -> bool {
+    let mut i = 0;
+    while i + 2 < buf.len() {
+        if buf[i] == 0x1b && buf[i + 1] == b'[' && buf[i + 2] == b'?' {
+            let mut j = i + 3;
+            while j < buf.len() && (buf[j].is_ascii_digit() || buf[j] == b';') {
+                j += 1;
+            }
+            if j < buf.len() && buf[j] == b'c' {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Query terminal foreground, background, and ANSI 0..15 colors using OSC 10, 11, and 4.
+/// Must be called while the terminal is in raw mode. Returns `None` if OSC 10 or 11 fails.
+#[cfg(unix)]
+pub fn query_terminal_palette(timeout: Duration) -> Option<TerminalPalette> {
+    #[repr(C)]
+    struct PollFd {
+        fd: i32,
+        events: i16,
+        revents: i16,
+    }
+    const POLLIN: i16 = 0x0001;
+    unsafe extern "C" {
+        fn poll(fds: *mut PollFd, nfds: usize, timeout: i32) -> i32;
+        fn read(fd: i32, buf: *mut std::ffi::c_void, count: usize) -> isize;
+    }
+
+    let mut out = std::io::stdout().lock();
+    let mut query = String::from("\x1b]10;?\x07\x1b]11;?\x07");
+    for idx in 0..16 {
+        query.push_str(&format!("\x1b]4;{idx};?\x07"));
+    }
+    query.push_str("\x1b[c");
+    out.write_all(query.as_bytes()).ok()?;
+    out.flush().ok()?;
+    drop(out);
+
+    let deadline = Instant::now() + timeout;
+    let mut buf = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 512];
+    while Instant::now() < deadline {
+        let remaining_ms = deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis()
+            .clamp(1, i32::MAX as u128) as i32;
+        let mut pfd = PollFd {
+            fd: 0,
+            events: POLLIN,
+            revents: 0,
+        };
+        let ready = unsafe { poll(&mut pfd, 1, remaining_ms) };
+        if ready <= 0 {
+            break;
+        }
+        let n = unsafe { read(0, chunk.as_mut_ptr().cast(), chunk.len()) };
+        if n <= 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n as usize]);
+        if contains_da1_reply(&buf) {
+            break;
+        }
+    }
+
+    let palette = parse_osc_replies(&String::from_utf8_lossy(&buf));
+    if palette.fg.is_some() && palette.bg.is_some() {
+        Some(palette)
+    } else {
+        None
+    }
+}
+
+#[cfg(not(unix))]
+pub fn query_terminal_palette(_timeout: Duration) -> Option<TerminalPalette> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -597,5 +847,44 @@ mod tests {
     fn callout_tint_non_rgb_falls_back() {
         let dark = Theme::catppuccin_mocha();
         assert_eq!(dark.callout_tint(Color::Blue), dark.bg_alt);
+    }
+
+    #[test]
+    fn parse_osc_replies_handles_bel_and_st() {
+        let sample = "\x1b]10;rgb:ffff/ffff/ffff\x07\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\\x1b]4;1;rgb:ff/00/80\x07\x1b]4;12;rgb:8/9/a\x1b\\";
+        let pal = parse_osc_replies(sample);
+        assert_eq!(pal.fg, Some(Color::Rgb(255, 255, 255)));
+        assert_eq!(pal.bg, Some(Color::Rgb(30, 30, 46)));
+        assert_eq!(pal.ansi[1], Some(Color::Rgb(255, 0, 128)));
+        assert_eq!(pal.ansi[12], Some(Color::Rgb(136, 153, 170)));
+        assert_eq!(pal.ansi[0], None);
+    }
+
+    #[test]
+    fn from_terminal_palette_detects_light_and_falls_back() {
+        let fallback = Theme::catppuccin_mocha();
+        let empty = TerminalPalette::default();
+        assert_eq!(
+            Theme::from_terminal_palette(&empty, &fallback).name,
+            fallback.name
+        );
+
+        let light_pal = TerminalPalette {
+            fg: Some(Color::Rgb(20, 20, 20)),
+            bg: Some(Color::Rgb(245, 245, 240)),
+            ansi: [None; 16],
+        };
+        let resolved = Theme::from_terminal_palette(&light_pal, &fallback);
+        assert_eq!(resolved.name, "terminal");
+        assert!(resolved.is_light);
+        assert_eq!(resolved.caution, fallback.caution);
+        assert_eq!(resolved.fg, Color::Rgb(20, 20, 20));
+        assert_eq!(resolved.bg, Color::Rgb(245, 245, 240));
+    }
+
+    #[test]
+    fn da1_sentinel_detection() {
+        assert!(contains_da1_reply(b"\x1b]10;rgb:00/00/00\x07\x1b[?62;22c"));
+        assert!(!contains_da1_reply(b"\x1b]10;rgb:00/00/00\x07"));
     }
 }
