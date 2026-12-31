@@ -44,7 +44,18 @@ jobs:
         run: |
           set -euo pipefail
           nix flake check --no-build
-          OUT="$(nix build --no-link --print-out-paths)"
+          # shellcheck disable=SC2016 # Nix interpolation, not bash
+          OUT="$(nix build --impure --no-link --print-out-paths --expr '
+            let
+              flake = builtins.getFlake ("git+file://" + toString ./.);
+            in
+            flake.packages.${builtins.currentSystem}.default.overrideAttrs (_: {
+              doCheck = false;
+              CARGO_PROFILE_RELEASE_OPT_LEVEL = "0";
+              CARGO_PROFILE_RELEASE_LTO = "false";
+              CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16";
+            })
+          ')"
           VER_OUT="$("${OUT}/bin/mdtui" --version)"
           VERSION="$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)"
           grep -q "${VERSION}" <<< "${VER_OUT}"
@@ -57,6 +68,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      - name: Cache Cargo registry and target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            /tmp/arch-cache/cargo/registry/index
+            /tmp/arch-cache/cargo/registry/cache
+            /tmp/arch-cache/cargo/git/db
+            /tmp/arch-cache/target
+          key: arch-cargo-v1-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            arch-cargo-v1-
+
       - name: Build and verify Arch package
         shell: bash
         run: |
@@ -65,7 +88,7 @@ jobs:
 
           VERSION="$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)"
           rm -rf /tmp/arch-pkg /tmp/arch-extract
-          mkdir -p /tmp/arch-pkg /tmp/arch-extract
+          mkdir -p /tmp/arch-pkg /tmp/arch-extract /tmp/arch-cache/cargo /tmp/arch-cache/target
 
           tar --exclude='.git' --exclude='./target' \
             --transform="s,^\.,mdtui-${VERSION}," \
@@ -75,11 +98,12 @@ jobs:
           sed -i "s|^source=.*|source=(\"mdtui-${VERSION}.tar.gz\")|" /tmp/arch-pkg/PKGBUILD
 
           useradd -m builder
-          chown -R builder:builder /tmp/arch-pkg
-          su - builder -c "cd /tmp/arch-pkg && makepkg --printsrcinfo > .SRCINFO && makepkg --noconfirm"
+          chown -R builder:builder /tmp/arch-pkg /tmp/arch-cache
+          su - builder -c "cd /tmp/arch-pkg && makepkg --printsrcinfo > .SRCINFO && CARGO_HOME=/tmp/arch-cache/cargo CARGO_TARGET_DIR=/tmp/arch-cache/target CARGO_PROFILE_RELEASE_OPT_LEVEL=0 CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 makepkg --noconfirm"
 
           grep -q 'depends = zlib' /tmp/arch-pkg/.SRCINFO
-          PKG_FILE="$(find /tmp/arch-pkg -maxdepth 1 -name 'mdtui-*.pkg.tar.*' -print -quit)"
+          test -z "$(find /tmp/arch-pkg -maxdepth 1 -name 'mdtui-debug-*.pkg.tar.*' -print -quit)"
+          PKG_FILE="$(find /tmp/arch-pkg -maxdepth 1 -name "mdtui-${VERSION}-*.pkg.tar.*" ! -name '*-debug-*' -print -quit)"
           test -n "${PKG_FILE}"
           tar -xf "${PKG_FILE}" -C /tmp/arch-extract usr/bin/mdtui
           VER_OUT="$(/tmp/arch-extract/usr/bin/mdtui --version)"
