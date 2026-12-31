@@ -163,3 +163,64 @@ fn push_color_code(codes: &mut Vec<String>, color: Color, is_bg: bool) {
         _ => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_preview_contains_text_without_ansi_escapes() {
+        let cfg = Config::default();
+        let (out, total) = render_preview_text(
+            Path::new("sample.md"),
+            "# Heading\n\nHello **world**!\n",
+            80,
+            0,
+            0,
+            None,
+            false,
+            &cfg,
+        );
+        assert!(total > 0);
+        assert!(out.contains("Heading"));
+        assert!(out.contains("Hello"));
+        assert!(out.contains("world"));
+        assert!(!out.contains('\x1b'));
+    }
+
+    #[test]
+    fn color_preview_emits_sgr_and_never_osc_queries() {
+        let cfg = Config::default();
+        let (out, _) = render_preview_text(
+            Path::new("sample.md"),
+            "# Heading\n\nSome `inline` text.\n",
+            80,
+            0,
+            0,
+            Some("nord"),
+            true,
+            &cfg,
+        );
+        assert!(out.contains("\x1b["));
+        assert!(!out.contains("\x1b]"));
+    }
+
+    #[test]
+    fn preview_scroll_and_height_slice_accurately() {
+        let cfg = Config::default();
+        let md = (1..=12)
+            .map(|i| format!("Line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let (full, total) =
+            render_preview_text(Path::new("lines.md"), &md, 80, 0, 0, None, false, &cfg);
+        let all_lines: Vec<&str> = full.split('\n').collect();
+        assert_eq!(all_lines.len(), total);
+
+        let (sliced, sliced_total) =
+            render_preview_text(Path::new("lines.md"), &md, 80, 3, 2, None, false, &cfg);
+        assert_eq!(sliced_total, total);
+        let sliced_lines: Vec<&str> = sliced.split('\n').collect();
+        assert_eq!(sliced_lines, &all_lines[2..5]);
+    }
+}

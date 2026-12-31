@@ -1,15 +1,3 @@
-mod app;
-mod config;
-mod harper;
-mod kitty;
-mod markdown;
-mod mermaid;
-mod preview;
-mod search;
-mod theme;
-mod ui;
-mod watcher;
-
 use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::PathBuf;
@@ -26,8 +14,9 @@ use crossterm::terminal::{
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
-use crate::app::{App, AppAction};
-use crate::config::Config;
+use mdtui::app::{App, AppAction};
+use mdtui::config::Config;
+use mdtui::{kitty, preview, ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum PagingMode {
@@ -356,4 +345,69 @@ fn launch_editor_suspended(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_parses_defaults() {
+        let cli = Cli::try_parse_from(["mdtui"]).expect("default CLI args should parse");
+        assert_eq!(cli.path, PathBuf::from("."));
+        assert_eq!(cli.color, ColorMode::Auto);
+        assert!(!cli.preview);
+        assert!(!cli.pager);
+        assert!(!cli.external_pager);
+        assert_eq!(cli.paging, None);
+        assert_eq!(cli.height, 0);
+        assert_eq!(cli.scroll, 0);
+        assert_eq!(cli.width, None);
+        assert_eq!(cli.theme, None);
+    }
+
+    #[test]
+    fn cli_parses_preview_and_pager_flags() {
+        let cli = Cli::try_parse_from([
+            "mdtui",
+            "--preview",
+            "--width",
+            "100",
+            "--height",
+            "25",
+            "--scroll",
+            "5",
+            "--color",
+            "never",
+            "--theme",
+            "nord",
+            "README.md",
+        ])
+        .expect("preview CLI args should parse");
+        assert!(cli.preview);
+        assert_eq!(cli.width, Some(100));
+        assert_eq!(cli.height, 25);
+        assert_eq!(cli.scroll, 5);
+        assert_eq!(cli.color, ColorMode::Never);
+        assert_eq!(cli.theme.as_deref(), Some("nord"));
+        assert_eq!(cli.path, PathBuf::from("README.md"));
+
+        let pager =
+            Cli::try_parse_from(["mdtui", "-p", "--paging", "always", "--external-pager", "-"])
+                .expect("pager CLI args should parse");
+        assert!(pager.pager);
+        assert!(pager.external_pager);
+        assert_eq!(pager.paging, Some(PagingMode::Always));
+        assert_eq!(pager.path, PathBuf::from("-"));
+    }
+
+    #[test]
+    fn resolve_color_handles_all_modes() {
+        assert!(resolve_color(ColorMode::Always, false));
+        assert!(resolve_color(ColorMode::Always, true));
+        assert!(!resolve_color(ColorMode::Never, false));
+        assert!(!resolve_color(ColorMode::Never, true));
+        assert!(resolve_color(ColorMode::Auto, true));
+        assert!(!resolve_color(ColorMode::Auto, false));
+    }
 }

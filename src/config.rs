@@ -699,4 +699,22 @@ mod tests {
             Some(KeyAction::FindFiles)
         );
     }
+
+    #[test]
+    fn example_config_parses_cleanly() {
+        let cfg: Config = toml::from_str(include_str!("../config.example.toml"))
+            .expect("config.example.toml must parse");
+        let def = Config::default();
+        assert_eq!(cfg.theme, def.theme);
+        assert_eq!(cfg.use_terminal_theme, def.use_terminal_theme);
+        assert_eq!(cfg.markdown_extensions, def.markdown_extensions);
+        assert_eq!(cfg.sidebar_width, def.sidebar_width);
+        assert_eq!(cfg.outline_width, def.outline_width);
+        assert_eq!(cfg.max_reading_width, def.max_reading_width);
+        assert_eq!(cfg.render_mermaid, def.render_mermaid);
+        assert_eq!(
+            cfg.kitty.heading_scales.len(),
+            def.kitty.heading_scales.len()
+        );
+    }
 }
