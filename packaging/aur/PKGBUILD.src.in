@@ -6,7 +6,7 @@ pkgdesc='Fast terminal Markdown viewer & searcher built with Ratatui, fff-search
 arch=('x86_64' 'aarch64')
 url='https://github.com/jacostag/mdtui'
 license=('GPL-3.0-or-later')
-depends=('glibc' 'gcc-libs' 'zlib')
+depends=('glibc' 'libgcc' 'zlib')
 makedepends=('cargo' 'pkgconf')
 optdepends=(
   'xdg-utils: set mdtui as default Markdown viewer'

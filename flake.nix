@@ -35,6 +35,7 @@
 
             buildInputs = with pkgs; [
               zlib
+              zstd
             ];
 
             postInstall = ''
@@ -79,6 +80,7 @@
 
             buildInputs = with pkgs; [
               zlib
+              zstd
             ];
           };
         });

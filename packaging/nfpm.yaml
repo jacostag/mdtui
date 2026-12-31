@@ -74,7 +74,7 @@ overrides:
   archlinux:
     depends:
       - glibc
-      - gcc-libs
+      - libgcc
       - zlib
     suggests:
       - "xdg-utils: set mdtui as default Markdown viewer"
