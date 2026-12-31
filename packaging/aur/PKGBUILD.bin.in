@@ -9,7 +9,7 @@ license=('GPL-3.0-or-later')
 provides=('mdtui')
 conflicts=('mdtui')
 options=('!debug' 'strip')
-depends=('glibc' 'gcc-libs')
+depends=('glibc' 'gcc-libs' 'zlib')
 optdepends=(
   'xdg-utils: set mdtui as default Markdown viewer'
   'kitty: native OSC 66 text sizing and graphics protocol support'

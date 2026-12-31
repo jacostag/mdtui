@@ -82,7 +82,11 @@ pub fn pipe_to_external_pager(rendered: &str) -> Result<()> {
         return Ok(());
     };
     let mut args: Vec<&str> = parts.collect();
-    if bin.ends_with("less") && !args.iter().any(|a| a.contains('R') || *a == "--RAW-CONTROL-CHARS") {
+    if bin.ends_with("less")
+        && !args
+            .iter()
+            .any(|a| a.contains('R') || *a == "--RAW-CONTROL-CHARS")
+    {
         args.push("-R");
     }
 

@@ -135,11 +135,7 @@ fn run_lint(text: &str, dialect_name: &str, dict_path: &Path) -> Vec<LintDiagnos
             let byte_end = char_to_byte[end_ch].max(byte_start);
             let (line, col) = byte_to_line_col(text, byte_start);
             let original_text = text.get(byte_start..byte_end).unwrap_or("").to_string();
-            let suggestions = lint
-                .suggestions
-                .iter()
-                .map(|s| s.to_string())
-                .collect();
+            let suggestions = lint.suggestions.iter().map(|s| s.to_string()).collect();
 
             let is_error = matches!(
                 lint.lint_kind,

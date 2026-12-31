@@ -208,7 +208,6 @@ pub struct EditorConfig {
     pub args_template: Option<Vec<String>>,
 }
 
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HarperConfig {
@@ -366,8 +365,16 @@ impl Config {
             .markdown_editor
             .clone()
             .filter(|s| !s.trim().is_empty())
-            .or_else(|| std::env::var("EDITOR").ok().filter(|s| !s.trim().is_empty()))
-            .or_else(|| std::env::var("VISUAL").ok().filter(|s| !s.trim().is_empty()))
+            .or_else(|| {
+                std::env::var("EDITOR")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+            })
+            .or_else(|| {
+                std::env::var("VISUAL")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+            })
             .unwrap_or_else(find_fallback_editor);
 
         let file_str = file.to_string_lossy().to_string();
@@ -408,34 +415,73 @@ impl Config {
         let kb = &self.keybindings;
         vec![
             ("j/k, ↑/↓".into(), "Move cursor down / up"),
-            (format!("{} / {}", kb.scroll_viewport_down, kb.scroll_viewport_up), "Scroll viewport down / up"),
+            (
+                format!("{} / {}", kb.scroll_viewport_down, kb.scroll_viewport_up),
+                "Scroll viewport down / up",
+            ),
             ("Ctrl+d / Ctrl+u".into(), "Half-page down / up"),
-            (format!("{} / {}", kb.top, kb.bottom), "Jump to top / bottom"),
-            (format!("{} / {}", kb.next_header, kb.prev_header), "Jump to next / previous header"),
+            (
+                format!("{} / {}", kb.top, kb.bottom),
+                "Jump to top / bottom",
+            ),
+            (
+                format!("{} / {}", kb.next_header, kb.prev_header),
+                "Jump to next / previous header",
+            ),
             ("SPC SPC".into(), "Jump to next header (same as ]])"),
             (kb.center_cursor.clone(), "Center cursor on screen"),
             ("H / M / L".into(), "Move cursor to top / middle / bottom"),
             ("Ctrl+h / Ctrl+l".into(), "Switch pane focus left / right"),
-            ("Tab / Shift+Tab".into(), "Cycle open panes (or task state on task row)"),
+            (
+                "Tab / Shift+Tab".into(),
+                "Cycle open panes (or task state on task row)",
+            ),
             ("Enter".into(), "Follow link / toggle heading fold"),
-            (kb.link_hints.clone(), "Show link & heading hints (URL / md / wiki)"),
-            (format!("{} / {}", kb.history_back, kb.history_forward), "Jump history back / forward"),
+            (
+                kb.link_hints.clone(),
+                "Show link & heading hints (URL / md / wiki)",
+            ),
+            (
+                format!("{} / {}", kb.history_back, kb.history_forward),
+                "Jump history back / forward",
+            ),
             (kb.toggle_sidebar.clone(), "Toggle file explorer sidebar"),
-            (kb.toggle_outline.clone(), "Toggle document outline (Ctrl+l focus, Enter jump)"),
+            (
+                kb.toggle_outline.clone(),
+                "Toggle document outline (Ctrl+l focus, Enter jump)",
+            ),
             (kb.toggle_dotfiles.clone(), "Toggle dotfiles in explorer"),
             (kb.find_files.clone(), "Fuzzy find Markdown files (fff)"),
             (kb.live_grep.clone(), "Live content grep (fff)"),
             (kb.recent_files.clone(), "Recent files / frecency (fff)"),
-            (kb.tasks_view.clone(), "Virtual tasks view (current dir + subdirs)"),
+            (
+                kb.tasks_view.clone(),
+                "Virtual tasks view (current dir + subdirs)",
+            ),
             (kb.search_in_file.clone(), "Search in current file"),
-            (format!("{} / {}", kb.next_match, kb.prev_match), "Next / previous match"),
-            (kb.toggle_search_scope.clone(), "Toggle search scope (folder ↔ root)"),
+            (
+                format!("{} / {}", kb.next_match, kb.prev_match),
+                "Next / previous match",
+            ),
+            (
+                kb.toggle_search_scope.clone(),
+                "Toggle search scope (folder ↔ root)",
+            ),
             (kb.fold_toggle.clone(), "Toggle fold on current heading"),
-            (format!("{} / {}", kb.fold_all, kb.unfold_all), "Fold all / unfold all"),
+            (
+                format!("{} / {}", kb.fold_all, kb.unfold_all),
+                "Fold all / unfold all",
+            ),
             (kb.fold_level_prefix.clone(), "Fold to heading level 1..4"),
-            (kb.toggle_harper.clone(), "Toggle Harper grammar & spell check"),
+            (
+                kb.toggle_harper.clone(),
+                "Toggle Harper grammar & spell check",
+            ),
             (kb.reload_config.clone(), "Reload config.toml"),
-            (kb.open_editor.clone(), "Open file in editor at current line"),
+            (
+                kb.open_editor.clone(),
+                "Open file in editor at current line",
+            ),
             (kb.yank_section.clone(), "Yank current section to clipboard"),
             (kb.theme_picker.clone(), "Open live theme picker"),
             (kb.help.clone(), "Toggle this help overlay"),
@@ -531,13 +577,17 @@ impl KeybindingsConfig {
     }
 
     pub fn match_action(&self, pending: Option<char>, key: KeyEvent) -> Option<KeyAction> {
-        if pending.is_some() && self.fold_level_prefix.contains("..")
+        if pending.is_some()
+            && self.fold_level_prefix.contains("..")
             && let Some((start, end)) = parse_prefix_range(&self.fold_level_prefix)
-                && pending == Some(start.0)
-                    && let KeyCode::Char(c) = key.code
-                        && c >= start.1 && c <= end && !key.modifiers.contains(KeyModifiers::CONTROL) {
-                            return c.to_digit(10).map(|d| KeyAction::FoldLevel(d as u8));
-                        }
+            && pending == Some(start.0)
+            && let KeyCode::Char(c) = key.code
+            && c >= start.1
+            && c <= end
+            && !key.modifiers.contains(KeyModifiers::CONTROL)
+        {
+            return c.to_digit(10).map(|d| KeyAction::FoldLevel(d as u8));
+        }
         for (spec, action) in self.bindings() {
             if spec_matches(spec, pending, key) {
                 return Some(action);
@@ -567,7 +617,11 @@ fn parse_prefix_range(spec: &str) -> Option<((char, char), char)> {
     let mut lc = lhs.trim().chars();
     let p = lc.next()?;
     let start = lc.next()?;
-    let end = rhs.trim().chars().nth(1).or_else(|| rhs.trim().chars().next())?;
+    let end = rhs
+        .trim()
+        .chars()
+        .nth(1)
+        .or_else(|| rhs.trim().chars().next())?;
     Some(((p, start), end))
 }
 
@@ -605,10 +659,19 @@ mod tests {
         let kb = KeybindingsConfig::default();
         let ctrl_b = KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL);
         let key_e = KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE);
-        assert_eq!(kb.match_action(None, ctrl_b), Some(KeyAction::ToggleSidebar));
-        assert_eq!(kb.match_action(Some(' '), key_e), Some(KeyAction::ToggleSidebar));
         assert_eq!(
-            kb.match_action(Some('z'), KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE)),
+            kb.match_action(None, ctrl_b),
+            Some(KeyAction::ToggleSidebar)
+        );
+        assert_eq!(
+            kb.match_action(Some(' '), key_e),
+            Some(KeyAction::ToggleSidebar)
+        );
+        assert_eq!(
+            kb.match_action(
+                Some('z'),
+                KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE)
+            ),
             Some(KeyAction::FoldLevel(2))
         );
         assert!(kb.is_prefix('f'));
@@ -629,7 +692,10 @@ mod tests {
         );
         assert!(custom.is_prefix('s'));
         assert_eq!(
-            custom.match_action(Some('s'), KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)),
+            custom.match_action(
+                Some('s'),
+                KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)
+            ),
             Some(KeyAction::FindFiles)
         );
     }

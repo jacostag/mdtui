@@ -294,10 +294,12 @@ fn render_viewer(frame: &mut Frame<'_>, area: Rect, app: &mut App) -> Vec<Osc66O
         };
         let gutter_span = if gutter_w == 2 {
             match row.kind {
-                VisualRowKind::HeadingPad | VisualRowKind::ImagePlaceholder { .. } => match row_bg {
-                    Some(bg) => Span::styled("  ", Style::default().bg(bg)),
-                    None => Span::raw("  "),
-                },
+                VisualRowKind::HeadingPad | VisualRowKind::ImagePlaceholder { .. } => {
+                    match row_bg {
+                        Some(bg) => Span::styled("  ", Style::default().bg(bg)),
+                        None => Span::raw("  "),
+                    }
+                }
                 _ if in_selection => Span::styled("▌ ", gutter_style),
                 _ if is_active && cursor_cfg.show_indicator => Span::styled("▍ ", gutter_style),
                 _ => match row_bg {
@@ -316,14 +318,17 @@ fn render_viewer(frame: &mut Frame<'_>, area: Rect, app: &mut App) -> Vec<Osc66O
         let row_has_active_hint = app.link_hints_active
             && app.link_hints.iter().any(|h| {
                 h.row_index == abs_idx
-                    && (app.link_hint_input.is_empty()
-                        || h.label.starts_with(&app.link_hint_input))
+                    && (app.link_hint_input.is_empty() || h.label.starts_with(&app.link_hint_input))
             });
 
         match &row.kind {
             VisualRowKind::Heading {
                 level, text, scale, ..
-            } if !show_modal && !row_has_active_hint && app.kitty.text_sizing && scale.scale > 1 => {
+            } if !show_modal
+                && !row_has_active_hint
+                && app.kitty.text_sizing
+                && scale.scale > 1 =>
+            {
                 // Leave the Ratatui cells blank on the scaled row; OSC 66 draws on top.
                 osc66_overlays.push(Osc66Overlay {
                     col: inner.x + gutter_w,
@@ -407,7 +412,8 @@ fn render_viewer(frame: &mut Frame<'_>, area: Rect, app: &mut App) -> Vec<Osc66O
     app.gif_overlays.clear();
     for (rect, path) in image_draws {
         if app.ensure_gif_animation(&path).is_some() {
-            app.gif_overlays.push(crate::kitty::GifOverlay { rect, path });
+            app.gif_overlays
+                .push(crate::kitty::GifOverlay { rect, path });
         } else if let Some(proto) = app.ensure_image_protocol(&path) {
             let widget = StatefulImage::default();
             frame.render_stateful_widget(widget, rect, proto);
@@ -483,21 +489,51 @@ fn render_welcome_card(frame: &mut Frame<'_>, inner: Rect, theme: &Theme) {
         )),
         Line::from(""),
         Line::from(vec![
-            Span::styled("ff", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "ff",
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            ),
             Span::styled(" find files   ", Style::default().fg(theme.fg)),
-            Span::styled("fg", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "fg",
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            ),
             Span::styled(" live grep", Style::default().fg(theme.fg)),
         ]),
         Line::from(vec![
-            Span::styled("Ctrl+b", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "Ctrl+b",
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            ),
             Span::styled(" sidebar   ", Style::default().fg(theme.fg)),
-            Span::styled("?", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "?",
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            ),
             Span::styled(" shortcuts", Style::default().fg(theme.fg)),
         ]),
         Line::from(vec![
-            Span::styled("SPC t", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "SPC t",
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            ),
             Span::styled(" themes     ", Style::default().fg(theme.fg)),
-            Span::styled("q", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "q",
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            ),
             Span::styled(" quit", Style::default().fg(theme.fg)),
         ]),
     ];
@@ -581,9 +617,7 @@ fn render_status_bar(frame: &mut Frame<'_>, area: Rect, app: &App) {
                         if err_count > 0 {
                             v.push(Span::styled(
                                 format!("●{err_count}"),
-                                base_style
-                                    .fg(theme.lint_error)
-                                    .add_modifier(Modifier::BOLD),
+                                base_style.fg(theme.lint_error).add_modifier(Modifier::BOLD),
                             ));
                             if warn_count > 0 {
                                 v.push(Span::styled(" ".to_string(), base_style));
@@ -592,9 +626,7 @@ fn render_status_bar(frame: &mut Frame<'_>, area: Rect, app: &App) {
                         if warn_count > 0 {
                             v.push(Span::styled(
                                 format!("▲{warn_count}"),
-                                base_style
-                                    .fg(theme.lint_warn)
-                                    .add_modifier(Modifier::BOLD),
+                                base_style.fg(theme.lint_warn).add_modifier(Modifier::BOLD),
                             ));
                         }
                         v.push(Span::styled(" ".to_string(), base_style));
@@ -629,7 +661,11 @@ fn render_status_bar(frame: &mut Frame<'_>, area: Rect, app: &App) {
                 base_style.fg(theme.muted),
             )]),
             "line_total" => Some(vec![Span::styled(
-                format!(" L{}/{} ", app.current_source_line(), app.total_source_lines()),
+                format!(
+                    " L{}/{} ",
+                    app.current_source_line(),
+                    app.total_source_lines()
+                ),
                 base_style.fg(theme.accent).add_modifier(Modifier::BOLD),
             )]),
             "message" => {
@@ -640,26 +676,26 @@ fn render_status_bar(frame: &mut Frame<'_>, area: Rect, app: &App) {
         }
     };
 
-    let join_segments = |tokens: &[String], max_msg_w: usize, show_pending: bool| -> Vec<Span<'static>> {
-        let mut out: Vec<Span<'static>> = Vec::new();
-        for token in tokens {
-            let Some(seg) = build_segment(token, max_msg_w) else {
-                continue;
-            };
-            if !out.is_empty() && token.trim() != "theme" {
-                out.push(Span::styled("│", base_style.fg(theme.border)));
+    let join_segments =
+        |tokens: &[String], max_msg_w: usize, show_pending: bool| -> Vec<Span<'static>> {
+            let mut out: Vec<Span<'static>> = Vec::new();
+            for token in tokens {
+                let Some(seg) = build_segment(token, max_msg_w) else {
+                    continue;
+                };
+                if !out.is_empty() && token.trim() != "theme" {
+                    out.push(Span::styled("│", base_style.fg(theme.border)));
+                }
+                out.extend(seg);
             }
-            out.extend(seg);
-        }
-        if show_pending
-            && let Some(c) = app.pending_key {
+            if show_pending && let Some(c) = app.pending_key {
                 out.push(Span::styled(
                     format!(" [{c}]"),
                     base_style.fg(theme.accent).add_modifier(Modifier::BOLD),
                 ));
             }
-        out
-    };
+            out
+        };
 
     let right_spans = join_segments(&app.config.statusbar.right, 24, false);
     let right_w: usize = right_spans.iter().map(|s| s.content.chars().count()).sum();
@@ -886,10 +922,8 @@ fn render_overlay(frame: &mut Frame<'_>, area: Rect, app: &App) {
         } => {
             let popup = centered_rect(82, 74, area);
             frame.render_widget(Clear, popup);
-            let visible: Vec<&crate::app::TaskEntry> = items
-                .iter()
-                .filter(|t| filter.matches(t.state))
-                .collect();
+            let visible: Vec<&crate::app::TaskEntry> =
+                items.iter().filter(|t| filter.matches(t.state)).collect();
             let list_items: Vec<ListItem<'_>> = if visible.is_empty() {
                 vec![ListItem::new(Line::from(Span::styled(
                     "  No matching tasks in current directory.",
