@@ -11,6 +11,11 @@ on:
         required: false
         type: boolean
         default: false
+      dry_run:
+        description: "Build and package only; skip publishing GitHub Release, AUR, and Homebrew"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -53,7 +58,7 @@ jobs:
           ./scripts/check-versions.sh --require-changelog
 
           SKIP="false"
-          if gh release view "${TAG}" >/dev/null 2>&1; then
+          if [[ "${{ inputs.dry_run }}" != "true" ]] && gh release view "${TAG}" >/dev/null 2>&1; then
             IS_DRAFT="$(gh release view "${TAG}" --json isDraft --jq '.isDraft')"
             if [[ "${IS_DRAFT}" != "true" && "${{ inputs.rebuild_existing }}" != "true" ]]; then
               echo "Release ${TAG} is already published and immutable; skipping."
@@ -77,8 +82,13 @@ jobs:
           else
             DISPATCH_REF="${GITHUB_REF_NAME}"
           fi
-          gh workflow run release-macos.yml --ref "${DISPATCH_REF}" --field tag="${TAG}" \
-            || echo "Warning: could not dispatch release-macos.yml; trigger it manually if needed."
+          if [[ "${{ inputs.dry_run }}" == "true" ]]; then
+            gh workflow run release-macos.yml --ref "${DISPATCH_REF}" --field tag="${TAG}" --field dry_run=true \
+              || echo "Warning: could not dispatch release-macos.yml; trigger it manually if needed."
+          else
+            gh workflow run release-macos.yml --ref "${DISPATCH_REF}" --field tag="${TAG}" \
+              || echo "Warning: could not dispatch release-macos.yml; trigger it manually if needed."
+          fi
 
   build-linux-x86_64:
     name: Build & Package (x86_64-unknown-linux-gnu)
@@ -251,7 +261,7 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: [meta, build-linux-x86_64, aur-pkgbuilds]
-    if: needs.meta.outputs.skip != 'true'
+    if: needs.meta.outputs.skip != 'true' && inputs.dry_run != true
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -344,7 +354,7 @@ jobs:
   aur-publish:
     name: Publish AUR Packages (optional)
     needs: [meta, aur-pkgbuilds, release]
-    if: needs.meta.outputs.skip != 'true'
+    if: needs.meta.outputs.skip != 'true' && inputs.dry_run != true
     runs-on: ubuntu-latest
     env:
       AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}

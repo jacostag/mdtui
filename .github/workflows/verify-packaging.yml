@@ -1,0 +1,87 @@
+name: Verify Packaging (Nix & Arch)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "flake.nix"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "packaging/**"
+      - ".github/workflows/verify-packaging.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "flake.nix"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "packaging/**"
+      - ".github/workflows/verify-packaging.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-packaging-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nix-flake:
+    name: Verify Nix Flake (nix build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+
+      - name: Enable Magic Nix Cache
+        uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+
+      - name: Check and build Nix flake
+        shell: bash
+        run: |
+          set -euo pipefail
+          nix flake check --no-build
+          OUT="$(nix build --no-link --print-out-paths)"
+          VER_OUT="$("${OUT}/bin/mdtui" --version)"
+          VERSION="$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)"
+          grep -q "${VERSION}" <<< "${VER_OUT}"
+
+  arch-makepkg:
+    name: Verify Arch PKGBUILD (makepkg)
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Build and verify Arch package
+        shell: bash
+        run: |
+          set -euo pipefail
+          pacman -Syu --noconfirm --needed base-devel rust pkgconf zlib tar gzip
+
+          VERSION="$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)"
+          rm -rf /tmp/arch-pkg /tmp/arch-extract
+          mkdir -p /tmp/arch-pkg /tmp/arch-extract
+
+          tar --exclude='.git' --exclude='./target' \
+            --transform="s,^\.,mdtui-${VERSION}," \
+            -czf "/tmp/arch-pkg/mdtui-${VERSION}.tar.gz" .
+
+          cp packaging/arch/PKGBUILD /tmp/arch-pkg/PKGBUILD
+          sed -i "s|^source=.*|source=(\"mdtui-${VERSION}.tar.gz\")|" /tmp/arch-pkg/PKGBUILD
+
+          useradd -m builder
+          chown -R builder:builder /tmp/arch-pkg
+          su - builder -c "cd /tmp/arch-pkg && makepkg --printsrcinfo > .SRCINFO && makepkg --noconfirm"
+
+          grep -q 'depends = zlib' /tmp/arch-pkg/.SRCINFO
+          PKG_FILE="$(find /tmp/arch-pkg -maxdepth 1 -name 'mdtui-*.pkg.tar.*' -print -quit)"
+          test -n "${PKG_FILE}"
+          tar -xf "${PKG_FILE}" -C /tmp/arch-extract usr/bin/mdtui
+          VER_OUT="$(/tmp/arch-extract/usr/bin/mdtui --version)"
+          grep -q "${VERSION}" <<< "${VER_OUT}"
+          ldd /tmp/arch-extract/usr/bin/mdtui

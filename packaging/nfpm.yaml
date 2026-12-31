@@ -67,13 +67,15 @@ overrides:
       - xdg-utils
     depends:
       - libc6
+      - zlib1g
   rpm:
     recommends:
       - xdg-utils
   archlinux:
     depends:
       - glibc
-      - gcc-libs
+      - libgcc
+      - zlib
     suggests:
       - "xdg-utils: set mdtui as default Markdown viewer"
       - "kitty: native OSC 66 text sizing and graphics protocol support"

@@ -35,6 +35,8 @@
 
             buildInputs = with pkgs; [
               zlib
+              zstd
+              libgit2
             ];
 
             postInstall = ''
@@ -79,6 +81,8 @@
 
             buildInputs = with pkgs; [
               zlib
+              zstd
+              libgit2
             ];
           };
         });
