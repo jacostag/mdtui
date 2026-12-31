@@ -309,4 +309,71 @@ mod tests {
         assert_eq!(encode_base64(b"foo"), "Zm9v");
         assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
     }
+
+    #[test]
+    fn format_osc66_meta_handles_integer_fractional_and_clamping() {
+        assert_eq!(
+            format_osc66_meta(HeadingScale {
+                scale: 2,
+                num: 0,
+                den: 0
+            }),
+            "s=2"
+        );
+        assert_eq!(
+            format_osc66_meta(HeadingScale {
+                scale: 2,
+                num: 3,
+                den: 4
+            }),
+            "s=2:n=3:d=4"
+        );
+        assert_eq!(
+            format_osc66_meta(HeadingScale {
+                scale: 0,
+                num: 0,
+                den: 0
+            }),
+            "s=1"
+        );
+        assert_eq!(
+            format_osc66_meta(HeadingScale {
+                scale: 9,
+                num: 0,
+                den: 0
+            }),
+            "s=7"
+        );
+    }
+
+    #[test]
+    fn sanitize_osc_payload_strips_controls_and_truncates() {
+        assert_eq!(sanitize_osc_payload("hi\x1b\n\t!", 20, 1), "hi!");
+        assert_eq!(sanitize_osc_payload("abcdefghij", 10, 2), "abcd…");
+        let huge = "a".repeat(5000);
+        let clipped = sanitize_osc_payload(&huge, 6000, 1);
+        assert!(clipped.len() <= 4000);
+    }
+
+    #[test]
+    fn detect_respects_explicit_on_and_off_modes() {
+        let on = KittyCapabilities::detect(ProtocolMode::On, ProtocolMode::On);
+        assert!(on.text_sizing);
+        assert!(on.images);
+
+        let off = KittyCapabilities::detect(ProtocolMode::Off, ProtocolMode::Off);
+        assert!(!off.text_sizing);
+        assert!(!off.images);
+        assert!(!off.animation);
+    }
+
+    #[test]
+    fn load_gif_animation_returns_none_for_missing_or_invalid_file() {
+        assert!(load_gif_animation(Path::new("/nonexistent/mdtui.gif"), 1).is_none());
+
+        let path = std::env::temp_dir().join(format!("mdtui-bad-{}.gif", std::process::id()));
+        std::fs::write(&path, b"not a gif").expect("write bad gif");
+        assert!(load_gif_animation(&path, 1).is_none());
+        let _ = std::fs::remove_file(&path);
+    }
 }

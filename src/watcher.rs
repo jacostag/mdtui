@@ -47,3 +47,39 @@ impl FileWatcher {
         self.rx.try_recv().ok()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn watcher_reports_file_modification_in_temp_dir() {
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("mdtui-watch-{}-{id}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+
+        let watcher = FileWatcher::start(&dir).expect("start watcher");
+        let file = dir.join("watched.md");
+        fs::write(&file, "# initial\n").expect("write file");
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut seen = false;
+        while Instant::now() < deadline {
+            if let Some(WatchEvent::FileModified(p)) = watcher.try_recv()
+                && p.file_name() == file.file_name()
+            {
+                seen = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+        assert!(seen, "expected FileModified event within 2s");
+    }
+}

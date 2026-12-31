@@ -183,3 +183,98 @@ fn byte_to_line_col(text: &str, byte_idx: usize) -> (usize, usize) {
         .unwrap_or(1);
     (line, col)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    fn temp_dir(prefix: &str) -> PathBuf {
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("{prefix}-{}-{id}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn is_available_matches_feature_flag() {
+        assert_eq!(is_available(), cfg!(feature = "harper"));
+    }
+
+    #[test]
+    fn apply_quick_fix_replaces_valid_span_and_ignores_oob() {
+        let dir = temp_dir("mdtui-harper-fix");
+        let file = dir.join("note.md");
+        fs::write(&file, "Hello wrold!").expect("write note");
+
+        let diag = LintDiagnostic {
+            line: 1,
+            col: 7,
+            byte_start: 6,
+            byte_end: 11,
+            original_text: "wrold".to_string(),
+            message: "typo".to_string(),
+            kind: "Spelling".to_string(),
+            is_error: true,
+            suggestions: vec!["world".to_string()],
+        };
+        let updated = apply_quick_fix(&file, &diag, "world").expect("apply fix");
+        assert_eq!(updated, "Hello world!");
+        assert_eq!(
+            fs::read_to_string(&file).expect("read note"),
+            "Hello world!"
+        );
+
+        let oob = LintDiagnostic {
+            byte_start: 5,
+            byte_end: 999,
+            ..diag
+        };
+        let unchanged = apply_quick_fix(&file, &oob, "nope").expect("oob noop");
+        assert_eq!(unchanged, "Hello world!");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn add_to_user_dictionary_creates_dedups_and_skips_blanks() {
+        let dir = temp_dir("mdtui-harper-dict");
+        let dict = dir.join("nested").join("dictionary.txt");
+
+        add_to_user_dictionary(&dict, "   ").expect("ignore blanks");
+        assert!(!dict.exists());
+
+        add_to_user_dictionary(&dict, "mdtui").expect("add first");
+        add_to_user_dictionary(&dict, "mdtui").expect("dedup");
+        add_to_user_dictionary(&dict, " ratatui ").expect("trim & add second");
+
+        let content = fs::read_to_string(&dict).expect("read dict");
+        assert_eq!(content, "mdtui\nratatui\n");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lint_async_matches_feature_state() {
+        let dir = temp_dir("mdtui-harper-lint");
+        let dict = dir.join("dictionary.txt");
+        let rx = lint_async(
+            dir.join("test.md"),
+            "This is a mispelled word in a sentence.".to_string(),
+            "American".to_string(),
+            dict,
+        );
+        let result = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("harper lint result");
+        if cfg!(feature = "harper") {
+            assert!(!result.diagnostics.is_empty());
+        } else {
+            assert!(result.diagnostics.is_empty());
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

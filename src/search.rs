@@ -312,3 +312,103 @@ fn fuzzy_subsequence_match(query: &str, haystack: &str) -> bool {
     }
     true
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn temp_dir(prefix: &str) -> PathBuf {
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("{prefix}-{}-{id}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn search_scope_toggles_and_labels() {
+        assert_eq!(SearchScope::RootFolder.label(), "ROOT");
+        assert_eq!(SearchScope::CurrentFolder.label(), "DIR");
+        assert_eq!(SearchScope::RootFolder.toggle(), SearchScope::CurrentFolder);
+        assert_eq!(SearchScope::CurrentFolder.toggle(), SearchScope::RootFolder);
+    }
+
+    #[test]
+    fn walk_markdown_files_filters_extensions_and_dotfiles() {
+        let root = temp_dir("mdtui-search-walk");
+        fs::create_dir_all(root.join("sub")).expect("mkdir sub");
+        fs::create_dir_all(root.join(".hidden")).expect("mkdir .hidden");
+        fs::write(root.join("a.md"), "# A").expect("write a.md");
+        fs::write(root.join("sub/b.markdown"), "# B").expect("write b.markdown");
+        fs::write(root.join("ignore.txt"), "txt").expect("write ignore.txt");
+        fs::write(root.join(".secret.md"), "# Secret").expect("write .secret.md");
+        fs::write(root.join(".hidden/c.md"), "# C").expect("write c.md");
+
+        let mut cfg = Config {
+            show_dotfiles: false,
+            ..Config::default()
+        };
+        let visible = walk_markdown_files(&root, &root, &cfg);
+        assert_eq!(
+            visible,
+            vec![root.join("a.md"), root.join("sub/b.markdown")]
+        );
+
+        cfg.show_dotfiles = true;
+        let with_hidden = walk_markdown_files(&root, &root, &cfg);
+        assert!(with_hidden.contains(&root.join(".secret.md")));
+        assert!(with_hidden.contains(&root.join(".hidden/c.md")));
+        assert!(!with_hidden.contains(&root.join("ignore.txt")));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn live_grep_and_recent_files_work_with_scope_and_invalidation() {
+        let root = temp_dir("mdtui-search-grep");
+        let sub = root.join("sub");
+        fs::create_dir_all(&sub).expect("mkdir sub");
+        let a = root.join("alpha.md");
+        let b = sub.join("beta.md");
+        fs::write(&a, "Hello needle here\n").expect("write alpha");
+        fs::write(&b, "Second NEEDLE line\n").expect("write beta");
+
+        let cfg = Config::default();
+        let mut engine = FffSearchEngine::new(root.clone());
+
+        assert!(engine.live_grep("   ", &cfg, None).is_empty());
+
+        let all_hits = engine.live_grep("needle", &cfg, None);
+        assert_eq!(all_hits.len(), 2);
+
+        let scoped_hits = engine.live_grep("needle", &cfg, Some(&sub));
+        assert_eq!(scoped_hits.len(), 1);
+        assert_eq!(scoped_hits[0].path, b);
+
+        fs::write(&a, "Updated content with beacon\n").expect("update alpha");
+        engine.invalidate_path(&a);
+        let after = engine.live_grep("beacon", &cfg, None);
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].path, a);
+
+        engine.record_access(&a);
+        engine.record_access(&b);
+        engine.record_access(&a);
+        let recent = engine.recent_files(&cfg, None);
+        assert_eq!(recent.len(), 2);
+        assert_eq!(recent[0].path, a);
+        assert_eq!(recent[1].path, b);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn fuzzy_subsequence_match_checks_order() {
+        assert!(fuzzy_subsequence_match("", "anything.md"));
+        assert!(fuzzy_subsequence_match("rm", "README.md"));
+        assert!(fuzzy_subsequence_match("snb", "src/notes/beta.md"));
+        assert!(!fuzzy_subsequence_match("mr", "notes.md"));
+    }
+}
