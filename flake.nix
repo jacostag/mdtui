@@ -19,7 +19,7 @@
         {
           mdtui = pkgs.rustPlatform.buildRustPackage {
             pname = "mdtui";
-            version = "0.6.0";
+            version = "0.7.0";
             src = self;
 
             cargoLock = {

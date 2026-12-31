@@ -2,6 +2,12 @@
 
 All noticeable changes to **Mdtui** are summarized here in plain English.
 
+## [v0.7.0] - 2026-12-31
+- **Packaging & Nix fixes**: Fixed Nix flake dependencies (`zlib`, `zstd`, `libgit2` with `pkg-config`), replaced deprecated `gcc-libs` with `libgcc` across Arch/AUR/`nfpm` packages, added `zlib1g` to Debian dependencies, and set `options=('!lto' '!debug')` in source PKGBUILDs to prevent GCC LTO link failures and empty `mdtui-debug` packages.
+- **Library crate & expanded tests**: Added `src/lib.rs`, expanded unit test coverage across all modules, and added zero-dependency CLI integration tests (`tests/cli_smoke.rs`) including an interactive PTY TUI smoke test.
+- **Module cleanup**: Split `src/app.rs`, `src/markdown.rs`, and `src/ui.rs` into focused submodule directories and resolved all Clippy warnings.
+- **Faster CI & release workflows**: Migrated actions to SHA-pinned Node 24 versions, split `dev` and `release` Cargo caches, enabled parallel macOS release dispatch, added `dry_run` support to release workflows, added `scripts/check-versions.sh`, and added fast Nix/Arch packaging verification (`verify-packaging.yml`).
+
 ## [v0.6.0] - 2026-12-29
 - **Terminal theme via OSC 4, 10, and 11**: Added `use_terminal_theme = false` in `config.toml` to query your terminal's foreground, background, and ANSI 0–15 palette once at startup (interactive TUI only, zero new deps). Automatically detects light/dark backgrounds, derives UI shades, falls back to `config.theme` when unsupported or for missing ANSI slots, keeps `theme_overrides`, and respects `--theme` and theme picker selections.
 - **Unicode Mermaid diagrams**: Added a pure-Rust renderer for fenced `mermaid` blocks (`flowchart` / `graph` in `TD`/`TB`/`BT`/`LR`/`RL` and `sequenceDiagram`) styled with the active theme in both TUI and `--preview`/pager modes. Controlled with `render_mermaid = true`; unsupported or unparseable blocks fall back to raw highlighted code (`mermaid · raw`).

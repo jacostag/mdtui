@@ -84,15 +84,15 @@ All precompiled Linux (`x86_64`) and macOS (`arm64` &amp; `x86_64`) releases are
 brew install jacostag/tap/mdtui
 
 # Or download a prebuilt tarball directly from Releases
-# Apple Silicon: mdtui-v0.6.0-aarch64-apple-darwin.tar.gz
-# Intel:         mdtui-v0.6.0-x86_64-apple-darwin.tar.gz
+# Apple Silicon: mdtui-v0.7.0-aarch64-apple-darwin.tar.gz
+# Intel:         mdtui-v0.7.0-x86_64-apple-darwin.tar.gz
 ```
 
 ### AppImage (Portable, Any Distro)
 
 ```bash
-chmod +x mdtui-0.6.0-x86_64.AppImage
-./mdtui-0.6.0-x86_64.AppImage
+chmod +x mdtui-0.7.0-x86_64.AppImage
+./mdtui-0.7.0-x86_64.AppImage
 ```
 
 ### Nix Flake (`x86_64-linux` &amp; `aarch64-linux`)
@@ -107,31 +107,31 @@ nix develop github:jacostag/mdtui
 
 ```bash
 # Prebuilt package from Releases
-sudo pacman -U ./mdtui-0.6.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./mdtui-0.7.0-1-x86_64.pkg.tar.zst
 
 # Or build locally with PKGBUILD
 cd packaging/arch && makepkg -si
 ```
 
-Each release also attaches AUR-ready `PKGBUILD` + `.SRCINFO` files for `mdtui` and `mdtui-bin` (`mdtui-0.6.0-aur-pkgbuilds.tar.gz`).
+Each release also attaches AUR-ready `PKGBUILD` + `.SRCINFO` files for `mdtui` and `mdtui-bin` (`mdtui-0.7.0-aur-pkgbuilds.tar.gz`).
 
 ### Fedora (`.rpm`)
 
 ```bash
-sudo dnf install ./mdtui-0.6.0-1.x86_64.rpm
+sudo dnf install ./mdtui-0.7.0-1.x86_64.rpm
 ```
 
 ### Debian / Ubuntu (`.deb`)
 
 ```bash
-sudo apt install ./mdtui_0.6.0_amd64.deb
+sudo apt install ./mdtui_0.7.0_amd64.deb
 ```
 
 ### Generic Tarball (`.tar.gz`)
 
 ```bash
-tar -xzf mdtui-v0.6.0-x86_64-unknown-linux-gnu.tar.gz
-cd mdtui-v0.6.0-x86_64-unknown-linux-gnu
+tar -xzf mdtui-v0.7.0-x86_64-unknown-linux-gnu.tar.gz
+cd mdtui-v0.7.0-x86_64-unknown-linux-gnu
 install -Dm755 mdtui ~/.local/bin/mdtui
 ```
 
