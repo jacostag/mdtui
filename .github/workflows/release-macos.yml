@@ -7,6 +7,11 @@ on:
         description: "Existing release tag to build macOS assets for (e.g. v0.6.0)"
         required: true
         type: string
+      dry_run:
+        description: "Build and test only; skip uploading to GitHub Release and Homebrew tap"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,6 +27,7 @@ jobs:
     outputs:
       tag: ${{ steps.ver.outputs.tag }}
       version: ${{ steps.ver.outputs.version }}
+      checkout_ref: ${{ steps.ver.outputs.checkout_ref }}
     steps:
       - id: ver
         shell: bash
@@ -33,9 +39,15 @@ jobs:
             exit 1
           fi
           VERSION="${TAG#v}"
+          if [[ "${{ inputs.dry_run }}" == "true" ]]; then
+            CHECKOUT_REF="${GITHUB_REF}"
+          else
+            CHECKOUT_REF="${TAG}"
+          fi
           {
             echo "tag=${TAG}"
             echo "version=${VERSION}"
+            echo "checkout_ref=${CHECKOUT_REF}"
           } >> "$GITHUB_OUTPUT"
 
   build-macos-arm64:
@@ -50,7 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.meta.outputs.tag }}
+          ref: ${{ needs.meta.outputs.checkout_ref }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -85,6 +97,7 @@ jobs:
           ls -lh release-packages/
 
       - name: Upload to GitHub Release
+        if: inputs.dry_run != true
         shell: bash
         run: |
           set -euo pipefail
@@ -102,6 +115,7 @@ jobs:
           gh release upload "${TAG}" release-packages/* --clobber
 
       - name: Upload artifact for Homebrew tap
+        if: inputs.dry_run != true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: macos-arm64
@@ -120,7 +134,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.meta.outputs.tag }}
+          ref: ${{ needs.meta.outputs.checkout_ref }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -152,6 +166,7 @@ jobs:
           ls -lh release-packages/
 
       - name: Upload to GitHub Release
+        if: inputs.dry_run != true
         shell: bash
         run: |
           set -euo pipefail
@@ -169,6 +184,7 @@ jobs:
           gh release upload "${TAG}" release-packages/* --clobber
 
       - name: Upload artifact for Homebrew tap
+        if: inputs.dry_run != true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: macos-intel
@@ -178,6 +194,7 @@ jobs:
   homebrew-tap:
     name: Update Homebrew Tap (optional)
     needs: [meta, build-macos-arm64, build-macos-intel]
+    if: inputs.dry_run != true
     runs-on: ubuntu-latest
     env:
       HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
