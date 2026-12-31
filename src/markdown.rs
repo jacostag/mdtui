@@ -181,10 +181,9 @@ impl DocBlock {
         match self {
             Self::Frontmatter { lines, .. } => lines.join("\n"),
             Self::Heading { text, .. } => text.clone(),
-            Self::Paragraph { runs, .. } | Self::ListItem { runs, .. } => runs
-                .iter()
-                .map(|r| r.text.as_str())
-                .collect::<String>(),
+            Self::Paragraph { runs, .. } | Self::ListItem { runs, .. } => {
+                runs.iter().map(|r| r.text.as_str()).collect::<String>()
+            }
             Self::CodeBlock { code, .. } => code.clone(),
             Self::Blockquote { lines, .. } => lines
                 .iter()
@@ -262,17 +261,17 @@ impl ParsedDocument {
         let mut blocks = Vec::new();
 
         // Extract optional leading YAML frontmatter (`---\n...\n---\n`).
-        let (body_offset, body) = if let Some((fm_lines, rest_start)) = extract_frontmatter(&raw_text)
-        {
-            blocks.push(DocBlock::Frontmatter {
-                source_line: 1,
-                lines: fm_lines,
-            });
-            blocks.push(DocBlock::Blank);
-            (rest_start, &raw_text[rest_start..])
-        } else {
-            (0usize, raw_text.as_str())
-        };
+        let (body_offset, body) =
+            if let Some((fm_lines, rest_start)) = extract_frontmatter(&raw_text) {
+                blocks.push(DocBlock::Frontmatter {
+                    source_line: 1,
+                    lines: fm_lines,
+                });
+                blocks.push(DocBlock::Blank);
+                (rest_start, &raw_text[rest_start..])
+            } else {
+                (0usize, raw_text.as_str())
+            };
 
         let mut options = Options::empty();
         options.insert(Options::ENABLE_TABLES);
@@ -779,10 +778,8 @@ impl ParsedDocument {
             }
 
             let src_line = block.source_line().unwrap_or(1);
-            let line_lints: &[(usize, usize, bool)] = lint_ranges
-                .get(&src_line)
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
+            let line_lints: &[(usize, usize, bool)] =
+                lint_ranges.get(&src_line).map(Vec::as_slice).unwrap_or(&[]);
             let heading_lint_color = if line_lints.is_empty() {
                 None
             } else if line_lints.iter().any(|(_, _, is_err)| *is_err) {
@@ -796,13 +793,15 @@ impl ParsedDocument {
                     rows.push(VisualRow {
                         line: Line::from(Span::styled(
                             "─── frontmatter ───",
-                            Style::default().fg(theme.muted).add_modifier(Modifier::ITALIC),
+                            Style::default()
+                                .fg(theme.muted)
+                                .add_modifier(Modifier::ITALIC),
                         )),
                         source_line: src_line,
                         block_index: block_idx,
                         kind: VisualRowKind::Normal,
                         links: Vec::new(),
-link_spans: Vec::new(),
+                        link_spans: Vec::new(),
                         plain_text: "frontmatter".to_string(),
                     });
                     for fm in lines {
@@ -815,16 +814,13 @@ link_spans: Vec::new(),
                             block_index: block_idx,
                             kind: VisualRowKind::Normal,
                             links: Vec::new(),
-link_spans: Vec::new(),
+                            link_spans: Vec::new(),
                             plain_text: fm.clone(),
                         });
                     }
                 }
                 DocBlock::Heading {
-                    level,
-                    text,
-                    runs,
-                    ..
+                    level, text, runs, ..
                 } => {
                     let is_folded = folded_headings.contains(&block_idx);
                     let marker = if is_folded { "▸ " } else { "▾ " };
@@ -1030,13 +1026,11 @@ link_spans: Vec::new(),
                             "│ ".to_string()
                         };
                         for (offset, mut code_line) in highlighted.into_iter().enumerate() {
-                            if show_code_line_numbers {
-                                if let Some(first) = code_line.spans.first_mut() {
-                                    if first.content == "│ " {
-                                        first.content =
-                                            format!("│ {:>num_w$} │ ", offset + 1).into();
-                                    }
-                                }
+                            if show_code_line_numbers
+                                && let Some(first) = code_line.spans.first_mut()
+                                && first.content == "│ "
+                            {
+                                first.content = format!("│ {:>num_w$} │ ", offset + 1).into();
                             }
                             let lines = if wrap_lines {
                                 wrap_styled_line(code_line.spans, max_w, &cont_indent)
@@ -1044,11 +1038,11 @@ link_spans: Vec::new(),
                                 vec![code_line]
                             };
                             for (widx, mut wline) in lines.into_iter().enumerate() {
-                                if widx > 0 {
-                                    if let Some(first) = wline.spans.first_mut() {
-                                        first.style =
-                                            Style::default().fg(theme.muted).bg(theme.code_bg);
-                                    }
+                                if widx > 0
+                                    && let Some(first) = wline.spans.first_mut()
+                                {
+                                    first.style =
+                                        Style::default().fg(theme.muted).bg(theme.code_bg);
                                 }
                                 let plain = line_plain_text(&wline);
                                 rows.push(VisualRow {
@@ -1073,7 +1067,7 @@ link_spans: Vec::new(),
                         block_index: block_idx,
                         kind: VisualRowKind::Normal,
                         links: Vec::new(),
-link_spans: Vec::new(),
+                        link_spans: Vec::new(),
                         plain_text: String::new(),
                     });
                 }
@@ -1082,9 +1076,7 @@ link_spans: Vec::new(),
                     let tint_bg = callout.map(|_| theme.callout_tint(bar_color));
                     if let Some(kind) = callout {
                         let header = format!("▌ {} {}", kind.icon(), kind.label());
-                        let mut style = Style::default()
-                            .fg(bar_color)
-                            .add_modifier(Modifier::BOLD);
+                        let mut style = Style::default().fg(bar_color).add_modifier(Modifier::BOLD);
                         if let Some(bg) = tint_bg {
                             style = style.bg(bg);
                         }
@@ -1094,7 +1086,7 @@ link_spans: Vec::new(),
                             block_index: block_idx,
                             kind: VisualRowKind::Normal,
                             links: Vec::new(),
-link_spans: Vec::new(),
+                            link_spans: Vec::new(),
                             plain_text: header,
                         });
                     }
@@ -1114,21 +1106,20 @@ link_spans: Vec::new(),
                             if sp.style.fg.is_none() || sp.style.fg == Some(theme.fg) {
                                 sp.style = sp.style.fg(theme.quote).add_modifier(Modifier::ITALIC);
                             }
-                            if let Some(bg) = tint_bg {
-                                if sp.style.bg.is_none() {
-                                    sp.style = sp.style.bg(bg);
-                                }
+                            if let Some(bg) = tint_bg
+                                && sp.style.bg.is_none()
+                            {
+                                sp.style = sp.style.bg(bg);
                             }
                         }
                         let wrapped = wrap_styled_line(line.spans, max_w, "▌ ");
                         let mut span_cursor = 0usize;
                         for (widx, mut wline) in wrapped.into_iter().enumerate() {
-                            if let Some(bg) = tint_bg {
-                                if widx > 0 {
-                                    if let Some(first) = wline.spans.first_mut() {
-                                        first.style = first.style.fg(bar_color).bg(bg);
-                                    }
-                                }
+                            if let Some(bg) = tint_bg
+                                && widx > 0
+                                && let Some(first) = wline.spans.first_mut()
+                            {
+                                first.style = first.style.fg(bar_color).bg(bg);
                             }
                             let plain = line_plain_text(&wline);
                             let row_link_spans = extract_link_spans_for_wrapped(
@@ -1179,7 +1170,12 @@ link_spans: Vec::new(),
                     let format_row_styled = |cells: &[String],
                                              cell_runs: &[Vec<StyledRun>],
                                              base_style: Style|
-                     -> (Line<'static>, String, Vec<String>, Vec<LinkSpan>) {
+                     -> (
+                        Line<'static>,
+                        String,
+                        Vec<String>,
+                        Vec<LinkSpan>,
+                    ) {
                         let mut spans = vec![Span::styled("│", Style::default().fg(theme.border))];
                         let mut plain = String::from("│");
                         let mut links = Vec::new();
@@ -1215,9 +1211,7 @@ link_spans: Vec::new(),
                                             end_col: col + len,
                                             target: url.clone(),
                                         });
-                                        base_style
-                                            .fg(theme.link)
-                                            .add_modifier(Modifier::UNDERLINED)
+                                        base_style.fg(theme.link).add_modifier(Modifier::UNDERLINED)
                                     } else {
                                         base_style
                                     };
@@ -1234,10 +1228,7 @@ link_spans: Vec::new(),
                             let trail = format!("{} │", " ".repeat(right_pad));
                             let trail_w = right_pad + 2;
                             plain.push_str(&trail);
-                            spans.push(Span::styled(
-                                " ".repeat(right_pad + 1),
-                                base_style,
-                            ));
+                            spans.push(Span::styled(" ".repeat(right_pad + 1), base_style));
                             spans.push(Span::styled("│", Style::default().fg(theme.border)));
                             col += trail_w;
                         }
@@ -1330,7 +1321,8 @@ link_spans: Vec::new(),
                     local_path,
                     ..
                 } => {
-                    let can_render = images_enabled && local_path.as_ref().is_some_and(|p| p.is_file());
+                    let can_render =
+                        images_enabled && local_path.as_ref().is_some_and(|p| p.is_file());
                     if can_render {
                         let h = max_image_rows.max(4);
                         for row_offset in 0..h {
@@ -1352,7 +1344,7 @@ link_spans: Vec::new(),
                                     row_offset,
                                 },
                                 links: Vec::new(),
-link_spans: Vec::new(),
+                                link_spans: Vec::new(),
                                 plain_text: text,
                             });
                         }
@@ -1386,7 +1378,7 @@ link_spans: Vec::new(),
                         block_index: block_idx,
                         kind: VisualRowKind::Normal,
                         links: Vec::new(),
-link_spans: Vec::new(),
+                        link_spans: Vec::new(),
                         plain_text: "---".to_string(),
                     });
                 }
@@ -1397,7 +1389,7 @@ link_spans: Vec::new(),
                         block_index: block_idx,
                         kind: VisualRowKind::Normal,
                         links: Vec::new(),
-link_spans: Vec::new(),
+                        link_spans: Vec::new(),
                         plain_text: String::new(),
                     });
                 }
@@ -1417,18 +1409,17 @@ pub fn expand_inline_links(runs: &[StyledRun]) -> Vec<StyledRun> {
     // Merge adjacent plain runs with identical style because pulldown-cmark splits on punctuation (e.g. `[`).
     let mut merged: Vec<StyledRun> = Vec::with_capacity(runs.len());
     for run in runs {
-        if let Some(prev) = merged.last_mut() {
-            if !prev.code
-                && !run.code
-                && prev.link.is_none()
-                && run.link.is_none()
-                && prev.bold == run.bold
-                && prev.italic == run.italic
-                && prev.strikethrough == run.strikethrough
-            {
-                prev.text.push_str(&run.text);
-                continue;
-            }
+        if let Some(prev) = merged.last_mut()
+            && !prev.code
+            && !run.code
+            && prev.link.is_none()
+            && run.link.is_none()
+            && prev.bold == run.bold
+            && prev.italic == run.italic
+            && prev.strikethrough == run.strikethrough
+        {
+            prev.text.push_str(&run.text);
+            continue;
         }
         merged.push(run.clone());
     }
@@ -1547,7 +1538,10 @@ fn runs_to_line_with_spans(
     let mut ordered_link_targets = Vec::new();
 
     if !prefix.is_empty() {
-        spans.push(Span::styled(prefix.to_string(), Style::default().fg(theme.fg)));
+        spans.push(Span::styled(
+            prefix.to_string(),
+            Style::default().fg(theme.fg),
+        ));
     }
 
     let mut char_cursor = prefix.chars().count();
@@ -1649,8 +1643,8 @@ fn extract_link_spans_for_wrapped(
     let mut active_end = 0usize;
     for sp in &line.spans {
         let len = sp.content.chars().count();
-        let is_link = sp.style.fg == Some(theme.link)
-            && sp.style.add_modifier.contains(Modifier::UNDERLINED);
+        let is_link =
+            sp.style.fg == Some(theme.link) && sp.style.add_modifier.contains(Modifier::UNDERLINED);
         if is_link && len > 0 {
             if active_start.is_none() {
                 active_start = Some(col);
@@ -1734,10 +1728,10 @@ fn wrap_styled_line(
         let tok_w = tok.chars().count();
         if cur_w > 0 && cur_w + tok_w > width {
             // Avoid trailing whitespace at end of wrapped line.
-            if let Some(last) = cur.last() {
-                if last.content.chars().all(char::is_whitespace) {
-                    cur.pop();
-                }
+            if let Some(last) = cur.last()
+                && last.content.chars().all(char::is_whitespace)
+            {
+                cur.pop();
             }
             lines.push(Line::from(std::mem::take(&mut cur)));
             cur_w = 0;
@@ -1837,7 +1831,11 @@ fn highlight_code(code: &str, lang: Option<&str>, theme: &Theme) -> Vec<Line<'st
     out
 }
 
-fn highlight_search(line: Line<'static>, query_lower: Option<&str>, theme: &Theme) -> Line<'static> {
+fn highlight_search(
+    line: Line<'static>,
+    query_lower: Option<&str>,
+    theme: &Theme,
+) -> Line<'static> {
     let Some(q) = query_lower else {
         return line;
     };
@@ -1876,7 +1874,9 @@ fn highlight_search(line: Line<'static>, query_lower: Option<&str>, theme: &Them
 }
 
 fn extract_frontmatter(raw: &str) -> Option<(Vec<String>, usize)> {
-    let rest = raw.strip_prefix("---\n").or_else(|| raw.strip_prefix("---\r\n"))?;
+    let rest = raw
+        .strip_prefix("---\n")
+        .or_else(|| raw.strip_prefix("---\r\n"))?;
     let end_marker = rest.find("\n---\n").or_else(|| rest.find("\n---\r\n"))?;
     let fm_text = &rest[..end_marker];
     let header_len = raw.len() - rest.len();
@@ -2078,12 +2078,27 @@ mod tests {
         let (line, _, _, _) = runs_to_line_with_spans(&runs, &theme, &[(10, 13, true)], "");
         assert_eq!(line.spans.len(), 3);
         assert_eq!(line.spans[0].content, "This is a ");
-        assert!(!line.spans[0].style.add_modifier.contains(Modifier::UNDERLINED));
+        assert!(
+            !line.spans[0]
+                .style
+                .add_modifier
+                .contains(Modifier::UNDERLINED)
+        );
         assert_eq!(line.spans[1].content, "teh");
-        assert!(line.spans[1].style.add_modifier.contains(Modifier::UNDERLINED));
+        assert!(
+            line.spans[1]
+                .style
+                .add_modifier
+                .contains(Modifier::UNDERLINED)
+        );
         assert_eq!(line.spans[1].style.underline_color, Some(theme.lint_error));
         assert_eq!(line.spans[2].content, " test");
-        assert!(!line.spans[2].style.add_modifier.contains(Modifier::UNDERLINED));
+        assert!(
+            !line.spans[2]
+                .style
+                .add_modifier
+                .contains(Modifier::UNDERLINED)
+        );
     }
 
     #[test]
@@ -2240,25 +2255,49 @@ mod tests {
             resolve_local_image(Some(base), "<img/with space.png>"),
             Some(PathBuf::from("/tmp/docs/img/with space.png"))
         );
-        assert_eq!(resolve_local_image(Some(base), "https://example.com/a.png"), None);
+        assert_eq!(
+            resolve_local_image(Some(base), "https://example.com/a.png"),
+            None
+        );
     }
 
     #[test]
     fn code_block_wraps_long_lines_when_enabled() {
         let long = "let x = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\";";
-        let doc = ParsedDocument::parse(
-            PathBuf::from("t.md"),
-            format!("```rust\n{long}\n```\n"),
-        );
+        let doc = ParsedDocument::parse(PathBuf::from("t.md"), format!("```rust\n{long}\n```\n"));
         let theme = Theme::catppuccin_mocha();
         let scales = KittyConfig::default().heading_scales;
         let mut cache = HashMap::new();
 
         let wrapped = doc.render_visual_rows(
-            &theme, &HashSet::new(), &scales, false, false, 0, 40, None, &[], &mut cache, true, true, true,
+            &theme,
+            &HashSet::new(),
+            &scales,
+            false,
+            false,
+            0,
+            40,
+            None,
+            &[],
+            &mut cache,
+            true,
+            true,
+            true,
         );
         let unwrapped = doc.render_visual_rows(
-            &theme, &HashSet::new(), &scales, false, false, 0, 40, None, &[], &mut cache, true, false, true,
+            &theme,
+            &HashSet::new(),
+            &scales,
+            false,
+            false,
+            0,
+            40,
+            None,
+            &[],
+            &mut cache,
+            true,
+            false,
+            true,
         );
         assert!(wrapped.len() > unwrapped.len());
         let cont = wrapped

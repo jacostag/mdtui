@@ -30,14 +30,11 @@
             };
 
             nativeBuildInputs = with pkgs; [
-              cmake
               pkg-config
             ];
 
             buildInputs = with pkgs; [
-              openssl
-              libx11
-              libxcb
+              zlib
             ];
 
             postInstall = ''
@@ -77,14 +74,11 @@
               cargo
               rustc
               clippy
-              cmake
               pkg-config
             ];
 
             buildInputs = with pkgs; [
-              openssl
-              libx11
-              libxcb
+              zlib
             ];
           };
         });

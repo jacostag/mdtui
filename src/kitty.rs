@@ -198,11 +198,9 @@ pub fn load_gif_animation(path: &Path, id: u32) -> Option<GifAnimation> {
         }
         let frame = frame_res.ok()?;
         let (numer, denom) = frame.delay().numer_denom_ms();
-        let delay_ms = if denom == 0 {
-            100
-        } else {
-            (numer / denom).max(MIN_GIF_DELAY_MS)
-        };
+        let delay_ms = numer
+            .checked_div(denom)
+            .map_or(100, |d| d.max(MIN_GIF_DELAY_MS));
         let buf = frame.into_buffer();
         if width == 0 {
             width = buf.width();
@@ -273,8 +271,16 @@ fn encode_base64(input: &[u8]) -> String {
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
         let b0 = chunk[0] as usize;
-        let b1 = if chunk.len() > 1 { chunk[1] as usize } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] as usize } else { 0 };
+        let b1 = if chunk.len() > 1 {
+            chunk[1] as usize
+        } else {
+            0
+        };
+        let b2 = if chunk.len() > 2 {
+            chunk[2] as usize
+        } else {
+            0
+        };
         out.push(TABLE[b0 >> 2] as char);
         out.push(TABLE[((b0 & 0x03) << 4) | (b1 >> 4)] as char);
         out.push(if chunk.len() > 1 {

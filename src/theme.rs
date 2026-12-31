@@ -204,9 +204,15 @@ impl Theme {
         };
         let alpha = if self.is_light { 0.10 } else { 0.14 };
         let inv = 1.0 - alpha;
-        let r = (ar as f32 * alpha + br as f32 * inv).round().clamp(0.0, 255.0) as u8;
-        let g = (ag as f32 * alpha + bg as f32 * inv).round().clamp(0.0, 255.0) as u8;
-        let b = (ab as f32 * alpha + bb as f32 * inv).round().clamp(0.0, 255.0) as u8;
+        let r = (ar as f32 * alpha + br as f32 * inv)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        let g = (ag as f32 * alpha + bg as f32 * inv)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        let b = (ab as f32 * alpha + bb as f32 * inv)
+            .round()
+            .clamp(0.0, 255.0) as u8;
         Color::Rgb(r, g, b)
     }
 
@@ -654,9 +660,15 @@ fn blend_colors(a: Color, b: Color, alpha: f32) -> Option<Color> {
         return None;
     };
     let inv = 1.0 - alpha;
-    let r = (ar as f32 * alpha + br as f32 * inv).round().clamp(0.0, 255.0) as u8;
-    let g = (ag as f32 * alpha + bg as f32 * inv).round().clamp(0.0, 255.0) as u8;
-    let b = (ab as f32 * alpha + bb as f32 * inv).round().clamp(0.0, 255.0) as u8;
+    let r = (ar as f32 * alpha + br as f32 * inv)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    let g = (ag as f32 * alpha + bg as f32 * inv)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    let b = (ab as f32 * alpha + bb as f32 * inv)
+        .round()
+        .clamp(0.0, 255.0) as u8;
     Some(Color::Rgb(r, g, b))
 }
 
@@ -717,14 +729,12 @@ pub fn parse_osc_replies(raw: &str) -> TerminalPalette {
                     palette.fg = parse_osc_rgb(rgb_spec);
                 } else if let Some(rgb_spec) = payload.strip_prefix("11;") {
                     palette.bg = parse_osc_rgb(rgb_spec);
-                } else if let Some(rest) = payload.strip_prefix("4;") {
-                    if let Some((idx_str, rgb_spec)) = rest.split_once(';') {
-                        if let Ok(idx) = idx_str.parse::<usize>() {
-                            if idx < 16 {
-                                palette.ansi[idx] = parse_osc_rgb(rgb_spec);
-                            }
-                        }
-                    }
+                } else if let Some(rest) = payload.strip_prefix("4;")
+                    && let Some((idx_str, rgb_spec)) = rest.split_once(';')
+                    && let Ok(idx) = idx_str.parse::<usize>()
+                    && idx < 16
+                {
+                    palette.ansi[idx] = parse_osc_rgb(rgb_spec);
                 }
                 i = next;
                 continue;

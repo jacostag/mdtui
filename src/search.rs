@@ -109,10 +109,10 @@ impl FffSearchEngine {
         self.recent_history.insert(0, path.to_path_buf());
         self.recent_history.truncate(100);
 
-        if let Ok(mut guard) = self.frecency.write() {
-            if let Some(ft) = guard.as_mut() {
-                let _ = ft.track_access(path);
-            }
+        if let Ok(mut guard) = self.frecency.write()
+            && let Some(ft) = guard.as_mut()
+        {
+            let _ = ft.track_access(path);
         }
     }
 
@@ -142,55 +142,55 @@ impl FffSearchEngine {
         config: &Config,
         scope_dir: Option<&Path>,
     ) -> Vec<SearchHit> {
-        if let Ok(picker_guard) = self.picker.read() {
-            if let Some(picker) = picker_guard.as_ref() {
-                let qt_guard = self.query_tracker.read().ok();
-                let qt_ref = qt_guard.as_ref().and_then(|g| g.as_ref());
-                let parser = QueryParser::default();
-                let parsed = parser.parse(query);
-                let results = picker.fuzzy_search(
-                    &parsed,
-                    qt_ref,
-                    FuzzySearchOptions {
-                        max_threads: 0,
-                        current_file: None,
-                        pagination: PaginationArgs {
-                            offset: 0,
-                            limit: 200,
-                        },
-                        ..Default::default()
+        if let Ok(picker_guard) = self.picker.read()
+            && let Some(picker) = picker_guard.as_ref()
+        {
+            let qt_guard = self.query_tracker.read().ok();
+            let qt_ref = qt_guard.as_ref().and_then(|g| g.as_ref());
+            let parser = QueryParser::default();
+            let parsed = parser.parse(query);
+            let results = picker.fuzzy_search(
+                &parsed,
+                qt_ref,
+                FuzzySearchOptions {
+                    max_threads: 0,
+                    current_file: None,
+                    pagination: PaginationArgs {
+                        offset: 0,
+                        limit: 200,
                     },
-                );
+                    ..Default::default()
+                },
+            );
 
-                let hits: Vec<SearchHit> = results
-                    .items
-                    .into_iter()
-                    .filter_map(|item| {
-                        let rel = item.relative_path(picker).to_string();
-                        let full = self.root.join(&rel);
-                        if !config.is_markdown_path(&full) {
-                            return None;
-                        }
-                        if !config.show_dotfiles && has_hidden_component(&full, &self.root) {
-                            return None;
-                        }
-                        if let Some(dir) = scope_dir {
-                            if !full.starts_with(dir) {
-                                return None;
-                            }
-                        }
-                        Some(SearchHit {
-                            path: full,
-                            display: rel,
-                            line: None,
-                            snippet: None,
-                        })
+            let hits: Vec<SearchHit> = results
+                .items
+                .into_iter()
+                .filter_map(|item| {
+                    let rel = item.relative_path(picker).to_string();
+                    let full = self.root.join(&rel);
+                    if !config.is_markdown_path(&full) {
+                        return None;
+                    }
+                    if !config.show_dotfiles && has_hidden_component(&full, &self.root) {
+                        return None;
+                    }
+                    if let Some(dir) = scope_dir
+                        && !full.starts_with(dir)
+                    {
+                        return None;
+                    }
+                    Some(SearchHit {
+                        path: full,
+                        display: rel,
+                        line: None,
+                        snippet: None,
                     })
-                    .collect();
+                })
+                .collect();
 
-                if !hits.is_empty() || !query.is_empty() {
-                    return hits;
-                }
+            if !hits.is_empty() || !query.is_empty() {
+                return hits;
             }
         }
 
